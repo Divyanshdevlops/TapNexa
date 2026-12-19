@@ -1,0 +1,1478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TapNexa — NFC Review Card & Dynamic QR Platform</title>
+  <!-- Google Fonts: Plus Jakarta Sans & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            display: ['Plus Jakarta Sans', 'sans-serif'],
+          },
+          colors: {
+            surface: '#FAFAFA',
+            ink: '#111827',
+            brand: '#4F46E5',
+            live: '#10B981',
+            gold: '#F59E0B',
+          },
+        },
+      },
+    };
+  </script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    /* Micro-animations & smooth easing */
+    :root {
+      --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #FAFAFA;
+      color: #111827;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    h1, h2, h3, h4, .font-display {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    .fade-up {
+      animation: fadeUp 0.4s var(--ease-spring) forwards;
+    }
+
+    .fade-up-delay-1 {
+      opacity: 0;
+      animation: fadeUp 0.42s var(--ease-spring) 0.06s forwards;
+    }
+
+    .fade-up-delay-2 {
+      opacity: 0;
+      animation: fadeUp 0.42s var(--ease-spring) 0.12s forwards;
+    }
+
+    .fade-up-delay-3 {
+      opacity: 0;
+      animation: fadeUp 0.42s var(--ease-spring) 0.18s forwards;
+    }
+
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(12px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes starPop {
+      0% { transform: scale(1); }
+      45% { transform: scale(1.26); }
+      100% { transform: scale(1); }
+    }
+
+    .star-pop {
+      animation: starPop 0.28s var(--ease-spring);
+    }
+
+    @keyframes shimmer {
+      0% { background-position: -200% 0; }
+      100% { background-position: 200% 0; }
+    }
+
+    .shimmer-bg {
+      background: linear-gradient(90deg, #F3F4F6 25%, #E5E7EB 50%, #F3F4F6 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.2s infinite linear;
+    }
+
+    .dark .shimmer-bg {
+      background: linear-gradient(90deg, #1E293B 25%, #334155 50%, #1E293B 75%);
+      background-size: 200% 100%;
+    }
+
+    /* Hide scrollbar cleanly on horizontal chip/table overflow */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Tactile toast */
+    #toast-container {
+      transition: transform 0.28s var(--ease-spring), opacity 0.28s ease;
+    }
+
+    /* Bar chart grow */
+    .bar-grow {
+      transform-origin: bottom;
+      animation: barGrow 0.6s var(--ease-spring) forwards;
+    }
+
+    @keyframes barGrow {
+      from { transform: scaleY(0.1); opacity: 0.4; }
+      to { transform: scaleY(1); opacity: 1; }
+    }
+
+    /* Smooth modal transition */
+    .modal-backdrop {
+      transition: opacity 0.2s ease;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#FAFAFA] text-[#111827] transition-colors duration-200 selection:bg-indigo-100 selection:text-indigo-900">
+
+  <!-- Toast Notification -->
+  <div id="toast-container" class="fixed top-5 left-1/2 -translate-x-1/2 z-[100] pointer-events-none opacity-0 -translate-y-3">
+    <div class="flex items-center gap-2.5 bg-[#111827] dark:bg-white text-white dark:text-slate-900 px-4 py-2.5 rounded-full shadow-lg border border-black/10 dark:border-slate-200 text-sm font-medium whitespace-nowrap">
+      <i data-lucide="check-circle-2" class="w-4 h-4 text-[#10B981]"></i>
+      <span id="toast-message">Copied to clipboard</span>
+    </div>
+  </div>
+
+  <!-- Main App Container -->
+  <div id="app" class="pb-24 min-h-screen"></div>
+
+  <!-- Provisioning / New Business & QR Modal -->
+  <div id="modal-root" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-sm modal-backdrop">
+    <div id="modal-content" class="w-full max-w-lg bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden fade-up"></div>
+  </div>
+
+  <!-- Floating Prototype Preview Switcher -->
+  <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[96vw]">
+    <nav aria-label="Prototype View Switcher" class="flex items-center gap-1 p-1.5 rounded-full bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border border-[#E5E7EB] dark:border-slate-700 shadow-lg overflow-x-auto no-scrollbar">
+      <button onclick="switchView('customer')" id="nav-customer" class="switcher-btn flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap active:scale-[0.97]">
+        <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+        <span>Customer View</span>
+      </button>
+      <button onclick="switchView('business')" id="nav-business" class="switcher-btn flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap active:scale-[0.97]">
+        <i data-lucide="store" class="w-3.5 h-3.5"></i>
+        <span>Business Portal</span>
+      </button>
+      <button onclick="switchView('owner')" id="nav-owner" class="switcher-btn flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap active:scale-[0.97]">
+        <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+        <span>Owner Admin</span>
+      </button>
+      <button onclick="switchView('login')" id="nav-login" class="switcher-btn flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap active:scale-[0.97]">
+        <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+        <span>Login Gate</span>
+      </button>
+    </nav>
+  </div>
+
+  <script>
+    // =========================================================================
+    // Application State (Single source of truth synced across all views)
+    // =========================================================================
+    const state = {
+      currentView: 'customer', // 'customer' | 'business' | 'owner' | 'login'
+      darkMode: false,         // Applies to Business Portal & Owner Admin
+      businessTab: 'overview', // 'overview' | 'replier' | 'settings'
+      loginRole: 'business',   // 'business' | 'owner'
+      ownerSearch: '',
+
+      // Active Business (Synced with Customer Links page & Business Settings)
+      activeBusinessId: 'b1',
+      businesses: [
+        {
+          id: 'b1',
+          name: 'Brew & Craft Roasters',
+          category: 'Specialty Coffee',
+          slug: 'brew-and-craft',
+          subtitle: 'Share your experience in seconds',
+          initials: 'BC',
+          googleReviewUrl: 'https://g.page/r/brew-and-craft/review',
+          instagram: '@brewandcraft',
+          whatsapp: '+91 98765 43210',
+          website: 'https://brewandcraft.co',
+          cardsCount: 12,
+          chipType: 'NTAG215',
+          taps: 1482,
+          reviewsGenerated: 418,
+          linkClicks: 639,
+          status: 'Active',
+        },
+        {
+          id: 'b2',
+          name: 'Luxe Dental Studio',
+          category: 'Healthcare & Clinic',
+          slug: 'luxe-dental',
+          subtitle: 'How was your visit with our team?',
+          initials: 'LD',
+          googleReviewUrl: 'https://g.page/r/luxe-dental/review',
+          instagram: '@luxedentalstudio',
+          whatsapp: '+91 98111 22334',
+          website: 'https://luxedental.in',
+          cardsCount: 6,
+          chipType: 'NTAG213',
+          taps: 842,
+          reviewsGenerated: 291,
+          linkClicks: 310,
+          status: 'Active',
+        },
+        {
+          id: 'b3',
+          name: 'Apex Fitness Hub',
+          category: 'Gym & Wellness',
+          slug: 'apex-fitness',
+          subtitle: 'Tell others about your workout',
+          initials: 'AF',
+          googleReviewUrl: 'https://g.page/r/apex-fitness/review',
+          instagram: '@apexfitnesshub',
+          whatsapp: '+91 99887 66554',
+          website: 'https://apexfitness.fit',
+          cardsCount: 10,
+          chipType: 'NTAG215',
+          taps: 1120,
+          reviewsGenerated: 304,
+          linkClicks: 495,
+          status: 'Active',
+        },
+        {
+          id: 'b4',
+          name: 'Urban Cuts Salon',
+          category: 'Beauty & Grooming',
+          slug: 'urban-cuts',
+          subtitle: 'Loving your fresh look?',
+          initials: 'UC',
+          googleReviewUrl: 'https://g.page/r/urban-cuts/review',
+          instagram: '@urbancutssalon',
+          whatsapp: '+91 97654 32109',
+          website: 'https://urbancuts.style',
+          cardsCount: 4,
+          chipType: 'NTAG213',
+          taps: 389,
+          reviewsGenerated: 96,
+          linkClicks: 142,
+          status: 'Paused',
+        },
+      ],
+
+      // Customer Links Page interactive state
+      customer: {
+        rating: 5,
+        chips: ['Great Service', 'Friendly Staff'],
+        availableChips: ['Great Service', 'Fast', 'Friendly Staff', 'Clean', 'Value for Money', 'Cozy Vibe'],
+        draftText: 'Had an amazing experience at Brew & Craft Roasters! The service was genuinely great and the staff made us feel so welcome. Definitely my go-to spot from now on.',
+        isGenerating: false,
+        copySuccess: false,
+      },
+
+      // Business Portal AI Replier state
+      replier: {
+        inputReview: 'Stopped by this morning for a flat white and croissant. Super friendly staff and the atmosphere is really cozy, though it was a little busy around 10am.',
+        tone: 'Warm',
+        guardrailNoRefund: true,
+        outputReply: 'Thank you so much for stopping by! We are thrilled you loved the flat white, croissant, and cozy vibe—and we truly appreciate your patience during our 10am morning rush. Hope to welcome you back again soon!',
+        isGenerating: false,
+        copySuccess: false,
+      },
+    };
+
+    // Helper: Get active business object
+    function getActiveBusiness() {
+      return state.businesses.find(b => b.id === state.activeBusinessId) || state.businesses[0];
+    }
+
+    // Helper: Safe clipboard copy (iFrame compatible using execCommand)
+    function copyTextToClipboard(text, message = 'Copied to clipboard') {
+      try {
+        const temp = document.createElement('textarea');
+        temp.value = text;
+        temp.setAttribute('readonly', '');
+        temp.style.position = 'fixed';
+        temp.style.top = '-9999px';
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand('copy');
+        document.body.removeChild(temp);
+        showToast(message);
+        return true;
+      } catch (err) {
+        showToast('Could not copy text');
+        return false;
+      }
+    }
+
+    // Helper: Toast Notification
+    let toastTimeout = null;
+    function showToast(msg) {
+      const container = document.getElementById('toast-container');
+      const label = document.getElementById('toast-message');
+      label.textContent = msg;
+      container.classList.remove('opacity-0', '-translate-y-3');
+      container.classList.add('opacity-100', 'translate-y-0');
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        container.classList.add('opacity-0', '-translate-y-3');
+        container.classList.remove('opacity-100', 'translate-y-0');
+      }, 2400);
+    }
+
+    // Helper: Generate initials from business name
+    function makeInitials(name) {
+      return (name || 'TN')
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map(w => w[0].toUpperCase())
+        .join('');
+    }
+
+    // Helper: Slugify business name
+    function slugify(str) {
+      return (str || '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9\s-]/g, '')
+        .replace(/\s+/g, '-')
+        .replace(/-+/g, '-');
+    }
+
+    // Helper: Deterministic scannable-style SVG QR Code generator
+    function generateQrSvg(seedString, size = 160) {
+      let hash = 2166136261;
+      for (let i = 0; i < seedString.length; i++) {
+        hash ^= seedString.charCodeAt(i);
+        hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
+      }
+      const grid = 21;
+      const cell = size / grid;
+      let rects = '';
+
+      const isFinder = (r, c) =>
+        (r < 7 && c < 7) ||
+        (r < 7 && c >= grid - 7) ||
+        (r >= grid - 7 && c < 7);
+
+      const drawFinder = (r0, c0) => {
+        return `
+          <rect x="${c0 * cell}" y="${r0 * cell}" width="${7 * cell}" height="${7 * cell}" rx="3" fill="#111827"/>
+          <rect x="${(c0 + 1) * cell}" y="${(r0 + 1) * cell}" width="${5 * cell}" height="${5 * cell}" rx="2" fill="#FFFFFF"/>
+          <rect x="${(c0 + 2) * cell}" y="${(r0 + 2) * cell}" width="${3 * cell}" height="${3 * cell}" rx="1.5" fill="#111827"/>
+        `;
+      };
+
+      rects += drawFinder(0, 0);
+      rects += drawFinder(0, grid - 7);
+      rects += drawFinder(grid - 7, 0);
+
+      for (let r = 0; r < grid; r++) {
+        for (let c = 0; c < grid; c++) {
+          if (isFinder(r, c)) continue;
+          const v = Math.abs(Math.sin(hash * 0.0001 + r * 12.9898 + c * 78.233) * 43758.5453) % 1;
+          if (v > 0.48) {
+            rects += `<rect x="${(c * cell).toFixed(2)}" y="${(r * cell).toFixed(2)}" width="${(cell * 0.92).toFixed(2)}" height="${(cell * 0.92).toFixed(2)}" rx="1" fill="#111827"/>`;
+          }
+        }
+      }
+
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" class="rounded-lg bg-white p-2">${rects}</svg>`;
+    }
+
+    // Theme management
+    function toggleDarkMode() {
+      state.darkMode = !state.darkMode;
+      applyTheme();
+      render();
+    }
+
+    function applyTheme() {
+      const root = document.documentElement;
+      const body = document.body;
+      if (state.darkMode && (state.currentView === 'business' || state.currentView === 'owner')) {
+        root.classList.add('dark');
+        body.className = 'min-h-screen bg-[#0F172A] text-slate-100 transition-colors duration-200 selection:bg-indigo-500/30 selection:text-indigo-200';
+      } else {
+        root.classList.remove('dark');
+        body.className = 'min-h-screen bg-[#FAFAFA] text-[#111827] transition-colors duration-200 selection:bg-indigo-100 selection:text-indigo-900';
+      }
+    }
+
+    // View Switching
+    function switchView(view) {
+      state.currentView = view;
+      applyTheme();
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function updateSwitcherUI() {
+      const views = ['customer', 'business', 'owner', 'login'];
+      views.forEach(v => {
+        const el = document.getElementById(`nav-${v}`);
+        if (!el) return;
+        if (state.currentView === v) {
+          el.className = 'switcher-btn flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap active:scale-[0.97] bg-[#111827] dark:bg-indigo-500 text-white shadow-sm';
+        } else {
+          el.className = 'switcher-btn flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap active:scale-[0.97] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800';
+        }
+      });
+    }
+
+    // =========================================================================
+    // AI Generation Logic (Simulated with realistic varied templates)
+    // =========================================================================
+    function generateCustomerReviewDraft() {
+      const biz = getActiveBusiness();
+      const { rating, chips } = state.customer;
+      state.customer.isGenerating = true;
+      render();
+
+      setTimeout(() => {
+        const chipPhrase = chips.length > 0
+          ? chips.map(c => c.toLowerCase()).join(', ')
+          : 'overall experience';
+
+        const positiveTemplates = [
+          `Really impressed with ${biz.name}! Everything stood out—especially the ${chipPhrase}. Will definitely be coming back soon and recommending it to friends.`,
+          `Had a wonderful time at ${biz.name}. Highlights for me were the ${chipPhrase}. Effortless from start to finish and easily deserves 5 stars!`,
+          `Can't say enough good things about ${biz.name}. The ${chipPhrase} made the whole visit feel thoughtful and welcoming. Truly top-notch.`,
+        ];
+
+        const neutralTemplates = [
+          `Solid visit to ${biz.name}. I appreciated the ${chipPhrase}, and overall it was a good experience with just a little room to be even better next time.`,
+          `Pretty good experience at ${biz.name}. The ${chipPhrase} stood out nicely. Would stop by again when I'm in the area.`,
+        ];
+
+        const lowTemplates = [
+          `Visited ${biz.name} recently. While I noticed the ${chipPhrase}, a few things fell short of what I expected. Sharing this hoping the team improves it for future guests.`,
+        ];
+
+        let pool = positiveTemplates;
+        if (rating === 3 || rating === 4) pool = neutralTemplates;
+        if (rating <= 2) pool = lowTemplates;
+
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        state.customer.draftText = pick;
+        state.customer.isGenerating = false;
+        state.customer.copySuccess = false;
+        biz.reviewsGenerated += 1;
+        render();
+        showToast('Fresh AI draft ready');
+      }, 650);
+    }
+
+    function generateOwnerReply() {
+      const biz = getActiveBusiness();
+      const { inputReview, tone, guardrailNoRefund } = state.replier;
+      if (!inputReview.trim()) {
+        showToast('Paste a customer review first');
+        return;
+      }
+
+      state.replier.isGenerating = true;
+      state.replier.copySuccess = false;
+      render();
+
+      setTimeout(() => {
+        const guardrailNote = guardrailNoRefund
+          ? ' Please reach out to us directly so we can take a closer look and help make things right.'
+          : '';
+
+        const responses = {
+          Warm: `Thank you so much for taking the time to share this about ${biz.name}! We truly love hearing your feedback and are so glad you stopped by. Can't wait to welcome you back again soon!`,
+          Professional: `Thank you for your thoughtful review of ${biz.name}. We value your feedback and remain committed to providing a consistently high-quality experience. We look forward to serving you again.`,
+          Short: `Thanks for visiting ${biz.name} and sharing your kind feedback! We really appreciate your support and hope to see you again soon.`,
+          Apologetic: `Thank you for sharing your honest feedback with us. We are sorry your experience at ${biz.name} wasn't quite up to the standard we aim for.${guardrailNote}`,
+        };
+
+        state.replier.outputReply = responses[tone] || responses.Warm;
+        state.replier.isGenerating = false;
+        render();
+        showToast(`${tone} reply generated`);
+      }, 600);
+    }
+
+    // =========================================================================
+    // VIEW 1: Customer Links Page (Mobile-First NFC Tap Page)
+    // =========================================================================
+    function renderCustomerCardInner(biz, isEmbedded = false) {
+      const { rating, chips, availableChips, draftText, isGenerating, copySuccess } = state.customer;
+
+      return `
+        <div class="${isEmbedded ? '' : 'fade-up'} w-full bg-white border border-[#E5E7EB] rounded-3xl shadow-[0_8px_30px_rgb(17,24,39,0.05)] overflow-hidden">
+          <!-- Compact Business Header -->
+          <div class="px-6 pt-6 pb-5 text-center border-b border-gray-100">
+            <div class="relative inline-flex items-center justify-center w-16 h-16 rounded-full bg-[#111827] text-white font-display font-bold text-xl shadow-md mb-3">
+              ${biz.initials}
+              <span title="Verified Business" class="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#4F46E5] text-white flex items-center justify-center ring-2 ring-white">
+                <i data-lucide="badge-check" class="w-3.5 h-3.5"></i>
+              </span>
+            </div>
+            <h1 class="font-display text-xl font-bold tracking-tight text-[#111827]">${biz.name}</h1>
+            <p class="text-sm text-slate-500 mt-1">${biz.subtitle}</p>
+          </div>
+
+          <!-- Hero Quick-Review Builder -->
+          <div class="p-5 space-y-5">
+            <!-- Step 1: 5-Star Selector -->
+            <div class="text-center">
+              <p class="text-xs font-medium uppercase tracking-wider text-slate-400 mb-2.5">Tap to rate your visit</p>
+              <div class="inline-flex items-center gap-1.5" id="star-row">
+                ${[1, 2, 3, 4, 5].map(n => `
+                  <button
+                    type="button"
+                    onclick="${isEmbedded ? '' : `setRating(${n})`}"
+                    class="p-1.5 rounded-full transition-transform active:scale-90 focus:outline-none ${n <= rating ? 'text-[#F59E0B]' : 'text-slate-200 hover:text-slate-300'}"
+                    aria-label="Rate ${n} stars"
+                  >
+                    <svg class="w-8 h-8 ${n === rating ? 'star-pop' : ''}" fill="currentColor" viewBox="0 0 24 24">
+                      <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>
+                    </svg>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Quick Sentiment Chips -->
+            <div>
+              <div class="flex flex-wrap justify-center gap-2">
+                ${availableChips.map(chip => {
+                  const active = chips.includes(chip);
+                  return `
+                    <button
+                      type="button"
+                      onclick="${isEmbedded ? '' : `toggleChip('${chip}')`}"
+                      class="px-3 py-1.5 rounded-full text-xs font-medium border transition-all active:scale-[0.96] ${
+                        active
+                          ? 'bg-[#111827] text-white border-[#111827] shadow-sm'
+                          : 'bg-[#FAFAFA] text-slate-600 border-[#E5E7EB] hover:border-slate-300'
+                      }"
+                    >
+                      ${chip}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <!-- Generate Draft with AI Button -->
+            <button
+              type="button"
+              onclick="${isEmbedded ? '' : 'generateCustomerReviewDraft()'}"
+              class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-50 text-[#4F46E5] font-display font-semibold text-sm transition-all active:scale-[0.98]"
+            >
+              <i data-lucide="sparkles" class="w-4 h-4"></i>
+              <span>${isGenerating ? 'Writing draft...' : 'Generate Draft with AI'}</span>
+            </button>
+
+            <!-- Editable Draft Box -->
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between px-1">
+                <label class="text-xs font-medium text-slate-500">Your review draft</label>
+                <button
+                  type="button"
+                  onclick="${isEmbedded ? '' : 'generateCustomerReviewDraft()'}"
+                  class="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-[#111827] transition-colors"
+                  title="Regenerate draft"
+                >
+                  <i data-lucide="refresh-cw" class="w-3 h-3 ${isGenerating ? 'animate-spin' : ''}"></i>
+                  <span>Regenerate</span>
+                </button>
+              </div>
+              ${isGenerating ? `
+                <div class="w-full h-[112px] rounded-xl shimmer-bg border border-[#E5E7EB]"></div>
+              ` : `
+                <textarea
+                  rows="4"
+                  ${isEmbedded ? 'readonly' : 'oninput="updateDraftText(this.value)"'}
+                  class="w-full rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] focus:bg-white focus:border-[#4F46E5] focus:ring-2 focus:ring-indigo-100 outline-none p-3.5 text-sm text-[#111827] leading-relaxed resize-none transition-all"
+                  placeholder="Tap Generate Draft with AI or write your own review..."
+                >${draftText}</textarea>
+              `}
+              <div class="flex justify-end px-1">
+                <span class="text-[11px] text-slate-400 tabular-nums">${draftText.length} characters</span>
+              </div>
+            </div>
+
+            <!-- Primary CTA -->
+            <button
+              type="button"
+              onclick="${isEmbedded ? '' : 'copyAndOpenGoogle()'}"
+              class="w-full flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl font-display font-bold text-[15px] shadow-md transition-all active:scale-[0.97] ${
+                copySuccess
+                  ? 'bg-[#10B981] text-white'
+                  : 'bg-[#111827] hover:bg-slate-800 text-white'
+              }"
+            >
+              <i data-lucide="${copySuccess ? 'check' : 'external-link'}" class="w-4 h-4"></i>
+              <span>${copySuccess ? 'Copied! Opening Google...' : 'Copy & Post on Google'}</span>
+            </button>
+            <p class="text-[11px] text-center text-slate-400 leading-snug">
+              We copy your draft so you can paste it directly into Google Reviews.
+            </p>
+          </div>
+        </div>
+
+        <!-- Secondary Links Grid -->
+        <div class="${isEmbedded ? 'mt-3' : 'mt-4 fade-up-delay-1'} grid grid-cols-3 gap-2.5">
+          <button onclick="${isEmbedded ? '' : `trackLinkClick('Instagram', '${biz.instagram}')`}" class="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-2xl bg-white border border-[#E5E7EB] hover:border-slate-300 shadow-sm transition-all active:scale-[0.97]">
+            <i data-lucide="instagram" class="w-4.5 h-4.5 text-[#111827]"></i>
+            <span class="text-xs font-medium text-slate-700">Instagram</span>
+          </button>
+          <button onclick="${isEmbedded ? '' : `trackLinkClick('WhatsApp', '${biz.whatsapp}')`}" class="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-2xl bg-white border border-[#E5E7EB] hover:border-slate-300 shadow-sm transition-all active:scale-[0.97]">
+            <i data-lucide="message-circle" class="w-4.5 h-4.5 text-[#10B981]"></i>
+            <span class="text-xs font-medium text-slate-700">WhatsApp</span>
+          </button>
+          <button onclick="${isEmbedded ? '' : `trackLinkClick('Website', '${biz.website}')`}" class="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-2xl bg-white border border-[#E5E7EB] hover:border-slate-300 shadow-sm transition-all active:scale-[0.97]">
+            <i data-lucide="globe" class="w-4.5 h-4.5 text-[#4F46E5]"></i>
+            <span class="text-xs font-medium text-slate-700">Website</span>
+          </button>
+        </div>
+
+        <!-- Powered by TapNexa Footer -->
+        <div class="${isEmbedded ? 'mt-4' : 'mt-6 fade-up-delay-2'} flex items-center justify-center">
+          <button onclick="${isEmbedded ? '' : `switchView('login')`}" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 border border-[#E5E7EB] text-[11px] font-medium text-slate-500 hover:text-[#111827] transition-colors">
+            <span class="w-2 h-2 rounded-full bg-[#10B981]"></span>
+            <span>Powered by <strong class="font-display text-[#111827]">TapNexa</strong></span>
+          </button>
+        </div>
+      `;
+    }
+
+    function renderCustomerView() {
+      const biz = getActiveBusiness();
+      return `
+        <div class="min-h-screen w-full flex flex-col items-center justify-center px-4 py-8 sm:py-12">
+          <div class="w-full max-w-[420px]">
+            ${renderCustomerCardInner(biz, false)}
+          </div>
+        </div>
+      `;
+    }
+
+    function setRating(n) {
+      state.customer.rating = n;
+      state.customer.copySuccess = false;
+      render();
+    }
+
+    function toggleChip(chip) {
+      const idx = state.customer.chips.indexOf(chip);
+      if (idx > -1) {
+        state.customer.chips.splice(idx, 1);
+      } else {
+        state.customer.chips.push(chip);
+      }
+      state.customer.copySuccess = false;
+      render();
+    }
+
+    function updateDraftText(val) {
+      state.customer.draftText = val;
+      state.customer.copySuccess = false;
+    }
+
+    function copyAndOpenGoogle() {
+      const biz = getActiveBusiness();
+      copyTextToClipboard(state.customer.draftText, 'Copied! Opening Google Reviews...');
+      state.customer.copySuccess = true;
+      biz.taps += 1;
+      render();
+      setTimeout(() => {
+        state.customer.copySuccess = false;
+        render();
+      }, 2800);
+    }
+
+    function trackLinkClick(platform, handle) {
+      const biz = getActiveBusiness();
+      biz.linkClicks += 1;
+      showToast(`Opening ${platform}: ${handle}`);
+    }
+
+    // =========================================================================
+    // VIEW 2: Business Client Portal
+    // =========================================================================
+    function renderBusinessPortal() {
+      const biz = getActiveBusiness();
+      const tab = state.businessTab;
+
+      const weeklyData = [
+        { day: 'Mon', val: 42 },
+        { day: 'Tue', val: 58 },
+        { day: 'Wed', val: 51 },
+        { day: 'Thu', val: 74 },
+        { day: 'Fri', val: 92 },
+        { day: 'Sat', val: 118 },
+        { day: 'Sun', val: 84 },
+      ];
+      const maxVal = Math.max(...weeklyData.map(d => d.val));
+
+      return `
+        <div class="min-h-screen flex flex-col md:flex-row">
+          <!-- Sidebar (Desktop) -->
+          <aside class="w-full md:w-64 md:min-h-screen bg-white dark:bg-[#1E293B] border-b md:border-b-0 md:border-r border-[#E5E7EB] dark:border-slate-700/80 flex flex-col justify-between">
+            <div>
+              <div class="px-5 py-5 flex items-center justify-between border-b border-gray-100 dark:border-slate-700/60">
+                <div class="flex items-center gap-2.5">
+                  <div class="w-8 h-8 rounded-lg bg-[#111827] dark:bg-indigo-500 text-white flex items-center justify-center font-display font-bold text-sm">T</div>
+                  <div>
+                    <p class="font-display font-bold text-sm leading-none">TapNexa</p>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[130px]">${biz.name}</p>
+                  </div>
+                </div>
+                <button onclick="toggleDarkMode()" title="Toggle Light/Dark Mode" class="p-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
+                  <i data-lucide="${state.darkMode ? 'sun' : 'moon'}" class="w-4 h-4"></i>
+                </button>
+              </div>
+
+              <!-- Nav Links -->
+              <div class="p-3 flex md:flex-col gap-1 overflow-x-auto no-scrollbar">
+                ${[
+                  { id: 'overview', label: 'Overview', icon: 'layout-dashboard' },
+                  { id: 'replier', label: 'AI Review Replier', icon: 'sparkles' },
+                  { id: 'settings', label: 'Card & Links Settings', icon: 'settings-2' },
+                ].map(item => `
+                  <button
+                    onclick="setBusinessTab('${item.id}')"
+                    class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all active:scale-[0.98] ${
+                      tab === item.id
+                        ? 'bg-[#111827] dark:bg-indigo-500 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }"
+                  >
+                    <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+                    <span>${item.label}</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Live Status Footer -->
+            <div class="hidden md:block p-4 m-3 rounded-xl bg-[#FAFAFA] dark:bg-slate-900/60 border border-[#E5E7EB] dark:border-slate-700">
+              <div class="flex items-center gap-2 text-xs font-semibold text-[#10B981]">
+                <span class="w-2 h-2 rounded-full bg-[#10B981] animate-pulse"></span>
+                <span>Live Card Active</span>
+              </div>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">tapnexa.app/b/${biz.slug}</p>
+            </div>
+          </aside>
+
+          <!-- Main Content -->
+          <main class="flex-1 p-5 sm:p-8 max-w-6xl w-full mx-auto">
+            <!-- OVERVIEW TAB -->
+            ${tab === 'overview' ? `
+              <div class="fade-up space-y-6">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h1 class="font-display text-2xl font-bold tracking-tight">Welcome back</h1>
+                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Live NFC card performance for <strong class="text-[#111827] dark:text-white">${biz.name}</strong>.</p>
+                  </div>
+                  <button onclick="switchView('customer')" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 text-xs font-semibold shadow-sm hover:border-slate-300 transition-all active:scale-[0.97] self-start">
+                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                    <span>Preview Customer Page</span>
+                  </button>
+                </div>
+
+                <!-- 3 KPI Cards -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  ${[
+                    { label: 'Total NFC Taps', value: biz.taps.toLocaleString(), badge: '+18.4%', icon: 'wifi' },
+                    { label: 'Reviews Generated', value: biz.reviewsGenerated.toLocaleString(), badge: '+24.1%', icon: 'sparkles' },
+                    { label: 'Link Clicks', value: biz.linkClicks.toLocaleString(), badge: '+11.2%', icon: 'mouse-pointer-click' },
+                  ].map(kpi => `
+                    <div class="p-5 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm">
+                      <div class="flex items-center justify-between mb-3">
+                        <span class="text-xs font-medium text-slate-500 dark:text-slate-400">${kpi.label}</span>
+                        <span class="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          <i data-lucide="${kpi.icon}" class="w-4 h-4"></i>
+                        </span>
+                      </div>
+                      <div class="flex items-end justify-between">
+                        <span class="font-display text-3xl font-bold tabular-nums">${kpi.value}</span>
+                        <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-[#10B981]">${kpi.badge}</span>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+
+                <!-- 7-Day Chart + Recent Activity -->
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  <div class="lg:col-span-2 p-6 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm">
+                    <div class="flex items-center justify-between mb-6">
+                      <div>
+                        <h2 class="font-display text-base font-bold">7-Day Tap Activity</h2>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">Daily taps across ${biz.cardsCount} active ${biz.chipType} cards</p>
+                      </div>
+                      <span class="text-xs font-medium px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/20 text-[#4F46E5] dark:text-indigo-300">Last 7 days</span>
+                    </div>
+                    <div class="h-48 flex items-end justify-between gap-2 sm:gap-4 px-1">
+                      ${weeklyData.map(d => {
+                        const pct = Math.round((d.val / maxVal) * 100);
+                        return `
+                          <div class="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+                            <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">${d.val}</span>
+                            <div class="w-full max-w-[42px] h-full flex items-end bg-slate-100 dark:bg-slate-800/70 rounded-lg overflow-hidden">
+                              <div class="w-full bg-[#111827] dark:bg-indigo-500 rounded-t-lg bar-grow" style="height: ${pct}%"></div>
+                            </div>
+                            <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">${d.day}</span>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+
+                  <div class="p-6 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm">
+                    <h2 class="font-display text-base font-bold mb-4">Recent Activity</h2>
+                    <div class="space-y-4">
+                      ${[
+                        { text: '5-star review draft copied', time: '2 mins ago', icon: 'star', color: 'text-[#F59E0B]' },
+                        { text: 'NFC tap on Counter Card #03', time: '14 mins ago', icon: 'wifi', color: 'text-[#10B981]' },
+                        { text: 'WhatsApp link clicked', time: '38 mins ago', icon: 'message-circle', color: 'text-[#10B981]' },
+                        { text: 'Instagram profile opened', time: '1 hour ago', icon: 'instagram', color: 'text-[#4F46E5]' },
+                      ].map(ev => `
+                        <div class="flex items-start gap-3">
+                          <div class="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 ${ev.color}">
+                            <i data-lucide="${ev.icon}" class="w-3.5 h-3.5"></i>
+                          </div>
+                          <div>
+                            <p class="text-xs font-medium">${ev.text}</p>
+                            <p class="text-[11px] text-slate-400 mt-0.5">${ev.time}</p>
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- AI REVIEW REPLIER TAB -->
+            ${tab === 'replier' ? `
+              <div class="fade-up space-y-6">
+                <div>
+                  <h1 class="font-display text-2xl font-bold tracking-tight">AI Review Replier</h1>
+                  <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Paste any customer review and generate a brand-safe reply in one tap.</p>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <!-- Left Column: Input -->
+                  <div class="p-6 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm space-y-5">
+                    <div>
+                      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <label class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Customer Review</label>
+                        <div class="flex items-center gap-1.5">
+                          <button onclick="loadSampleReview('positive')" class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">Sample Positive</button>
+                          <button onclick="loadSampleReview('critical')" class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">Sample Critical</button>
+                        </div>
+                      </div>
+                      <textarea
+                        rows="5"
+                        oninput="state.replier.inputReview = this.value"
+                        class="w-full rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 p-3.5 text-sm outline-none focus:border-[#4F46E5] focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-500/20 resize-none"
+                        placeholder="Paste the Google review here..."
+                      >${state.replier.inputReview}</textarea>
+                    </div>
+
+                    <div>
+                      <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">Reply Tone</label>
+                      <div class="flex flex-wrap gap-2">
+                        ${['Warm', 'Professional', 'Short', 'Apologetic'].map(tone => `
+                          <button
+                            onclick="setReplierTone('${tone}')"
+                            class="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all active:scale-[0.96] ${
+                              state.replier.tone === tone
+                                ? 'bg-[#111827] dark:bg-indigo-500 text-white border-[#111827] dark:border-indigo-500'
+                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-[#E5E7EB] dark:border-slate-700'
+                            }"
+                          >${tone}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+
+                    <!-- Moderation Guardrail Toggle -->
+                    <div class="flex items-center justify-between p-3.5 rounded-xl bg-[#FAFAFA] dark:bg-slate-900/70 border border-[#E5E7EB] dark:border-slate-700">
+                      <div class="flex items-center gap-2.5">
+                        <i data-lucide="shield-alert" class="w-4 h-4 text-[#4F46E5]"></i>
+                        <div>
+                          <p class="text-xs font-semibold">Moderation Guardrail</p>
+                          <p class="text-[11px] text-slate-500 dark:text-slate-400">Never promise refunds automatically</p>
+                        </div>
+                      </div>
+                      <button
+                        onclick="toggleGuardrail()"
+                        class="w-11 h-6 rounded-full transition-colors p-0.5 ${state.replier.guardrailNoRefund ? 'bg-[#10B981]' : 'bg-slate-300 dark:bg-slate-600'}"
+                        aria-label="Toggle guardrail"
+                      >
+                        <div class="w-5 h-5 rounded-full bg-white shadow transform transition-transform ${state.replier.guardrailNoRefund ? 'translate-x-5' : 'translate-x-0'}"></div>
+                      </button>
+                    </div>
+
+                    <button
+                      onclick="generateOwnerReply()"
+                      class="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-[#111827] dark:bg-indigo-500 hover:opacity-95 text-white font-display font-bold text-sm shadow-sm transition-all active:scale-[0.98]"
+                    >
+                      <i data-lucide="sparkles" class="w-4 h-4"></i>
+                      <span>${state.replier.isGenerating ? 'Generating reply...' : 'Generate AI Reply'}</span>
+                    </button>
+                  </div>
+
+                  <!-- Right Column: Output -->
+                  <div class="p-6 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4">
+                    <div>
+                      <div class="flex items-center justify-between mb-3">
+                        <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Suggested Reply</span>
+                        <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-[#10B981]">Tone: ${state.replier.tone}</span>
+                      </div>
+                      ${state.replier.isGenerating ? `
+                        <div class="w-full h-44 rounded-xl shimmer-bg"></div>
+                      ` : `
+                        <textarea
+                          rows="7"
+                          oninput="state.replier.outputReply = this.value"
+                          class="w-full rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 p-4 text-sm leading-relaxed outline-none focus:border-[#4F46E5] resize-none"
+                        >${state.replier.outputReply}</textarea>
+                      `}
+                    </div>
+
+                    <div class="flex items-center gap-2.5">
+                      <button
+                        onclick="copyReplyOutput()"
+                        class="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl font-display font-bold text-sm transition-all active:scale-[0.97] ${
+                          state.replier.copySuccess
+                            ? 'bg-[#10B981] text-white'
+                            : 'bg-[#111827] dark:bg-indigo-500 text-white'
+                        }"
+                      >
+                        <i data-lucide="${state.replier.copySuccess ? 'check' : 'copy'}" class="w-4 h-4"></i>
+                        <span>${state.replier.copySuccess ? 'Copied Reply!' : 'Copy Reply'}</span>
+                      </button>
+                      <button
+                        onclick="generateOwnerReply()"
+                        class="p-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                        title="Regenerate"
+                      >
+                        <i data-lucide="refresh-cw" class="w-4 h-4 ${state.replier.isGenerating ? 'animate-spin' : ''}"></i>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- CARD & LINKS SETTINGS TAB -->
+            ${tab === 'settings' ? `
+              <div class="fade-up space-y-6">
+                <div>
+                  <h1 class="font-display text-2xl font-bold tracking-tight">Card & Links Settings</h1>
+                  <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Changes update your live NFC Customer Links page instantly.</p>
+                </div>
+
+                <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                  <!-- Form -->
+                  <div class="xl:col-span-7 p-6 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Business Name</label>
+                        <input type="text" value="${biz.name}" oninput="updateBizField('name', this.value)" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+                      </div>
+                      <div>
+                        <label class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Subtitle</label>
+                        <input type="text" value="${biz.subtitle}" oninput="updateBizField('subtitle', this.value)" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Google Review URL</label>
+                      <input type="url" value="${biz.googleReviewUrl}" oninput="updateBizField('googleReviewUrl', this.value)" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Instagram Handle</label>
+                        <input type="text" value="${biz.instagram}" oninput="updateBizField('instagram', this.value)" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+                      </div>
+                      <div>
+                        <label class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">WhatsApp Number</label>
+                        <input type="text" value="${biz.whatsapp}" oninput="updateBizField('whatsapp', this.value)" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Website URL</label>
+                      <input type="url" value="${biz.website}" oninput="updateBizField('website', this.value)" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+                    </div>
+
+                    <div class="pt-2 flex items-center justify-between">
+                      <span class="text-xs text-[#10B981] font-medium flex items-center gap-1.5">
+                        <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Auto-synced with Customer View
+                      </span>
+                      <button onclick="showToast('Settings saved & published!')" class="px-5 py-2.5 rounded-xl bg-[#111827] dark:bg-indigo-500 text-white font-display font-bold text-sm active:scale-[0.97]">
+                        Save Changes
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Live Mobile Frame Preview -->
+                  <div class="xl:col-span-5 flex flex-col items-center">
+                    <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-3">Live Mobile Preview</p>
+                    <div id="live-preview-container" class="w-full max-w-[360px] p-3 rounded-[2.2rem] bg-slate-900 shadow-2xl border-4 border-slate-800">
+                      <div class="bg-[#FAFAFA] rounded-[1.7rem] p-3 max-h-[600px] overflow-y-auto no-scrollbar">
+                        ${renderCustomerCardInner(biz, true)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+          </main>
+        </div>
+      `;
+    }
+
+    function setBusinessTab(tab) {
+      state.businessTab = tab;
+      render();
+    }
+
+    function loadSampleReview(type) {
+      if (type === 'positive') {
+        state.replier.inputReview = 'Best cold brew in town! The baristas are always smiling and the seating is super clean and quiet for getting work done.';
+        state.replier.tone = 'Warm';
+      } else {
+        state.replier.inputReview = 'Wait time was nearly 20 minutes this morning and my order came out lukewarm. Usually love this place so I was disappointed today.';
+        state.replier.tone = 'Apologetic';
+      }
+      render();
+    }
+
+    function setReplierTone(tone) {
+      state.replier.tone = tone;
+      render();
+    }
+
+    function toggleGuardrail() {
+      state.replier.guardrailNoRefund = !state.replier.guardrailNoRefund;
+      render();
+    }
+
+    function copyReplyOutput() {
+      copyTextToClipboard(state.replier.outputReply, 'Reply copied to clipboard!');
+      state.replier.copySuccess = true;
+      render();
+      setTimeout(() => {
+        state.replier.copySuccess = false;
+        render();
+      }, 2200);
+    }
+
+    function updateBizField(field, value) {
+      const biz = getActiveBusiness();
+      biz[field] = value;
+      if (field === 'name') {
+        biz.initials = makeInitials(value);
+      }
+      // Update live preview cleanly without losing input focus
+      const preview = document.getElementById('live-preview-container');
+      if (preview) {
+        preview.innerHTML = `<div class="bg-[#FAFAFA] rounded-[1.7rem] p-3 max-h-[600px] overflow-y-auto no-scrollbar">${renderCustomerCardInner(biz, true)}</div>`;
+        if (window.lucide) lucide.createIcons();
+      }
+    }
+
+    // =========================================================================
+    // VIEW 3: Owner Admin Dashboard
+    // =========================================================================
+    function renderOwnerAdmin() {
+      const query = state.ownerSearch.toLowerCase().trim();
+      const filtered = state.businesses.filter(b =>
+        b.name.toLowerCase().includes(query) ||
+        b.slug.toLowerCase().includes(query) ||
+        b.category.toLowerCase().includes(query)
+      );
+
+      const totalActive = state.businesses.filter(b => b.status === 'Active').length;
+      const totalCards = state.businesses.reduce((sum, b) => sum + Number(b.cardsCount || 0), 0);
+      const totalTaps = state.businesses.reduce((sum, b) => sum + Number(b.taps || 0), 0);
+
+      return `
+        <div class="min-h-screen">
+          <!-- Minimal Top Bar -->
+          <header class="sticky top-0 z-20 bg-white/90 dark:bg-[#1E293B]/90 backdrop-blur-md border-b border-[#E5E7EB] dark:border-slate-700">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-lg bg-[#111827] dark:bg-indigo-500 text-white flex items-center justify-center font-display font-bold text-sm">T</div>
+                <span class="font-display font-bold text-base hidden sm:inline">TapNexa <span class="text-xs font-medium text-slate-400">Admin</span></span>
+              </div>
+
+              <div class="flex items-center gap-2 sm:gap-3 flex-1 max-w-md justify-end">
+                <div class="relative flex-1 max-w-[240px]">
+                  <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                  <input
+                    type="text"
+                    value="${state.ownerSearch}"
+                    oninput="setOwnerSearch(this.value)"
+                    placeholder="Search businesses..."
+                    class="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-xs sm:text-sm outline-none focus:border-[#4F46E5]"
+                  />
+                </div>
+                <button onclick="openNewBusinessModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#111827] dark:bg-indigo-500 text-white font-display font-bold text-xs sm:text-sm shadow-sm active:scale-[0.97] whitespace-nowrap">
+                  <i data-lucide="plus" class="w-4 h-4"></i>
+                  <span>New Business</span>
+                </button>
+                <button onclick="toggleDarkMode()" title="Toggle Light/Dark Mode" class="p-2 rounded-xl border border-[#E5E7EB] dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <i data-lucide="${state.darkMode ? 'sun' : 'moon'}" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main class="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6 fade-up">
+            <!-- Summary Stats -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="p-5 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm">
+                <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Total Active Businesses</p>
+                <p class="font-display text-3xl font-bold mt-1 tabular-nums">${totalActive}</p>
+              </div>
+              <div class="p-5 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm">
+                <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Deployed NFC Cards</p>
+                <p class="font-display text-3xl font-bold mt-1 tabular-nums">${totalCards}</p>
+              </div>
+              <div class="p-5 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm">
+                <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Total Network Taps</p>
+                <p class="font-display text-3xl font-bold mt-1 tabular-nums">${totalTaps.toLocaleString()}</p>
+              </div>
+            </div>
+
+            <!-- Client Table -->
+            <div class="rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-slate-700 shadow-sm overflow-hidden">
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="border-b border-[#E5E7EB] dark:border-slate-700 text-[11px] font-semibold uppercase tracking-wider text-slate-400 bg-[#FAFAFA] dark:bg-slate-900/50">
+                      <th class="px-5 py-3.5">Business</th>
+                      <th class="px-5 py-3.5">NFC Slug URL</th>
+                      <th class="px-5 py-3.5">Active Cards</th>
+                      <th class="px-5 py-3.5">Total Taps</th>
+                      <th class="px-5 py-3.5">Status</th>
+                      <th class="px-5 py-3.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100 dark:divide-slate-700/70 text-sm">
+                    ${filtered.map(b => `
+                      <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
+                        <td class="px-5 py-4">
+                          <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-full bg-[#111827] dark:bg-indigo-500 text-white flex items-center justify-center font-display font-bold text-xs shrink-0">${b.initials}</div>
+                            <div>
+                              <p class="font-display font-semibold">${b.name}</p>
+                              <p class="text-xs text-slate-500 dark:text-slate-400">${b.category}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td class="px-5 py-4">
+                          <button onclick="copyTextToClipboard('https://tapnexa.app/b/${b.slug}', 'Copied NFC URL!')" class="inline-flex items-center gap-1.5 text-xs font-mono text-slate-600 dark:text-slate-300 hover:text-[#4F46E5] transition-colors">
+                            <span>tapnexa.app/b/${b.slug}</span>
+                            <i data-lucide="copy" class="w-3.5 h-3.5 text-slate-400"></i>
+                          </button>
+                        </td>
+                        <td class="px-5 py-4">
+                          <div class="flex items-center gap-2">
+                            <span class="font-semibold tabular-nums">${b.cardsCount}</span>
+                            <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${b.chipType}</span>
+                          </div>
+                        </td>
+                        <td class="px-5 py-4 font-semibold tabular-nums">${b.taps.toLocaleString()}</td>
+                        <td class="px-5 py-4">
+                          <button onclick="toggleBusinessStatus('${b.id}')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold transition-all active:scale-[0.96] ${
+                            b.status === 'Active'
+                              ? 'bg-emerald-50 dark:bg-emerald-500/15 text-[#10B981]'
+                              : 'bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                          }">
+                            <span class="w-1.5 h-1.5 rounded-full ${b.status === 'Active' ? 'bg-[#10B981]' : 'bg-amber-500'}"></span>
+                            <span>${b.status}</span>
+                          </button>
+                        </td>
+                        <td class="px-5 py-4 text-right">
+                          <div class="inline-flex items-center gap-1.5">
+                            <button onclick="openQrModal('${b.id}')" title="View Dynamic QR Code" class="p-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                              <i data-lucide="qr-code" class="w-4 h-4"></i>
+                            </button>
+                            <button onclick="previewBusinessCustomerView('${b.id}')" title="Open Customer View" class="p-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                              <i data-lucide="external-link" class="w-4 h-4"></i>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    `).join('')}
+                    ${filtered.length === 0 ? `
+                      <tr>
+                        <td colspan="6" class="px-5 py-10 text-center text-sm text-slate-400">No businesses match "${state.ownerSearch}"</td>
+                      </tr>
+                    ` : ''}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </main>
+        </div>
+      `;
+    }
+
+    function setOwnerSearch(val) {
+      state.ownerSearch = val;
+      render();
+    }
+
+    function toggleBusinessStatus(id) {
+      const biz = state.businesses.find(b => b.id === id);
+      if (!biz) return;
+      biz.status = biz.status === 'Active' ? 'Paused' : 'Active';
+      render();
+      showToast(`${biz.name} is now ${biz.status}`);
+    }
+
+    function previewBusinessCustomerView(id) {
+      state.activeBusinessId = id;
+      switchView('customer');
+      showToast(`Previewing ${getActiveBusiness().name}`);
+    }
+
+    // Modals: QR Code & New Business Provisioning
+    function closeModal() {
+      document.getElementById('modal-root').classList.add('hidden');
+    }
+
+    function openQrModal(id) {
+      const biz = state.businesses.find(b => b.id === id);
+      if (!biz) return;
+      const url = `https://tapnexa.app/b/${biz.slug}`;
+      const modalRoot = document.getElementById('modal-root');
+      const modalContent = document.getElementById('modal-content');
+      modalContent.innerHTML = `
+        <div class="p-6 space-y-5">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="font-display text-lg font-bold">${biz.name}</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Dynamic QR Code & NFC URL (${biz.chipType})</p>
+            </div>
+            <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <div class="flex flex-col items-center justify-center p-6 rounded-2xl bg-[#FAFAFA] dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-700">
+            ${generateQrSvg(url, 176)}
+            <p class="text-xs font-mono text-slate-500 mt-4">${url}</p>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <button onclick="copyTextToClipboard('${url}', 'NFC URL copied!')" class="flex-1 py-2.5 px-4 rounded-xl border border-[#E5E7EB] dark:border-slate-700 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-[0.97]">Copy NFC URL</button>
+            <button onclick="downloadQrSvg('${biz.slug}', '${url}')" class="flex-1 py-2.5 px-4 rounded-xl bg-[#111827] dark:bg-indigo-500 text-white font-display font-bold text-sm active:scale-[0.97]">Download SVG</button>
+          </div>
+        </div>
+      `;
+      modalRoot.classList.remove('hidden');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function downloadQrSvg(slug, url) {
+      const svg = generateQrSvg(url, 240);
+      const blob = new Blob([svg], { type: 'image/svg+xml' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `tapnexa-${slug}-qr.svg`;
+      a.click();
+      showToast(`Downloaded tapnexa-${slug}-qr.svg`);
+    }
+
+    function openNewBusinessModal() {
+      const modalRoot = document.getElementById('modal-root');
+      const modalContent = document.getElementById('modal-content');
+      modalContent.innerHTML = `
+        <form onsubmit="submitNewBusiness(event)" class="p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="font-display text-lg font-bold">Provision New Business</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Create a client portal & NFC card target URL.</p>
+            </div>
+            <button type="button" onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-medium text-slate-500 mb-1">Business Name</label>
+              <input id="new-biz-name" required oninput="updateNewBizPreview()" placeholder="e.g. Velvet Bakery" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 mb-1">Category</label>
+              <input id="new-biz-cat" placeholder="e.g. Cafe & Bakery" value="Retail & Local" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 mb-1">NFC Chip Type</label>
+              <select id="new-biz-chip" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]">
+                <option value="NTAG215">NTAG215 (504 bytes)</option>
+                <option value="NTAG213">NTAG213 (144 bytes)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 mb-1">Cards Count</label>
+              <input id="new-biz-cards" type="number" min="1" value="5" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm outline-none focus:border-[#4F46E5]" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 mb-1">URL Slug</label>
+              <input id="new-biz-slug" placeholder="velvet-bakery" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#FAFAFA] dark:bg-slate-900 text-sm font-mono outline-none focus:border-[#4F46E5]" />
+            </div>
+          </div>
+
+          <!-- Live NFC URL & QR Preview -->
+          <div class="flex items-center gap-4 p-3.5 rounded-xl bg-[#FAFAFA] dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-700">
+            <div id="new-biz-qr">${generateQrSvg('https://tapnexa.app/b/new-business', 76)}</div>
+            <div class="min-w-0">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Ready to write to NFC</p>
+              <p id="new-biz-url" class="text-xs font-mono text-[#4F46E5] truncate mt-0.5">https://tapnexa.app/b/new-business</p>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-end gap-2.5 pt-1">
+            <button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-700 text-sm font-semibold">Cancel</button>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#111827] dark:bg-indigo-500 text-white font-display font-bold text-sm active:scale-[0.97]">Create Business</button>
+          </div>
+        </form>
+      `;
+      modalRoot.classList.remove('hidden');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function updateNewBizPreview() {
+      const name = document.getElementById('new-biz-name').value;
+      const slug = slugify(name) || 'new-business';
+      document.getElementById('new-biz-slug').value = slug;
+      const url = `https://tapnexa.app/b/${slug}`;
+      document.getElementById('new-biz-url').textContent = url;
+      document.getElementById('new-biz-qr').innerHTML = generateQrSvg(url, 76);
+    }
+
+    function submitNewBusiness(e) {
+      e.preventDefault();
+      const name = document.getElementById('new-biz-name').value.trim();
+      const category = document.getElementById('new-biz-cat').value.trim() || 'Local Business';
+      const chipType = document.getElementById('new-biz-chip').value;
+      const cardsCount = parseInt(document.getElementById('new-biz-cards').value, 10) || 1;
+      const slug = slugify(document.getElementById('new-biz-slug').value || name);
+
+      const newBiz = {
+        id: 'b' + Date.now(),
+        name,
+        category,
+        slug,
+        subtitle: 'Share your experience in seconds',
+        initials: makeInitials(name),
+        googleReviewUrl: `https://g.page/r/${slug}/review`,
+        instagram: `@${slug.replace(/-/g, '')}`,
+        whatsapp: '+91 98000 00000',
+        website: `https://${slug}.com`,
+        cardsCount,
+        chipType,
+        taps: 0,
+        reviewsGenerated: 0,
+        linkClicks: 0,
+        status: 'Active',
+      };
+
+      state.businesses.unshift(newBiz);
+      closeModal();
+      render();
+      showToast(`${name} added to TapNexa!`);
+    }
+
+    // =========================================================================
+    // VIEW 4: Hidden Login Gate Screen
+    // =========================================================================
+    function renderLoginGate() {
+      const role = state.loginRole;
+      return `
+        <div class="min-h-screen flex items-center justify-center px-4 py-12">
+          <div class="w-full max-w-md bg-white border border-[#E5E7EB] rounded-3xl shadow-[0_8px_30px_rgb(17,24,39,0.05)] p-7 sm:p-8 fade-up">
+            <div class="text-center mb-6">
+              <div class="w-12 h-12 rounded-2xl bg-[#111827] text-white font-display font-bold text-xl flex items-center justify-center mx-auto mb-3 shadow-md">T</div>
+              <h1 class="font-display text-2xl font-bold tracking-tight text-[#111827]">TapNexa Portal</h1>
+              <p class="text-sm text-slate-500 mt-1">Sign in to manage your NFC cards & reviews.</p>
+            </div>
+
+            <!-- Role Toggle -->
+            <div class="grid grid-cols-2 p-1 rounded-xl bg-[#FAFAFA] border border-[#E5E7EB] mb-5">
+              <button onclick="setLoginRole('business')" class="py-2 rounded-lg text-xs font-semibold transition-all ${role === 'business' ? 'bg-white text-[#111827] shadow-sm' : 'text-slate-500'}">Business Client</button>
+              <button onclick="setLoginRole('owner')" class="py-2 rounded-lg text-xs font-semibold transition-all ${role === 'owner' ? 'bg-white text-[#111827] shadow-sm' : 'text-slate-500'}">Owner Admin</button>
+            </div>
+
+            <form onsubmit="handleDemoLogin(event)" class="space-y-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-500 mb-1.5">Email Address</label>
+                <input type="email" value="${role === 'owner' ? 'owner@tapnexa.app' : 'hello@brewandcraft.co'}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] focus:bg-white text-sm outline-none focus:border-[#4F46E5]" required />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-500 mb-1.5">Password</label>
+                <input type="password" value="••••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] focus:bg-white text-sm outline-none focus:border-[#4F46E5]" required />
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-[#111827] hover:bg-slate-800 text-white font-display font-bold text-sm shadow-md transition-all active:scale-[0.97]">
+                Sign in as ${role === 'owner' ? 'Owner Admin' : 'Business Client'}
+              </button>
+            </form>
+
+            <p class="text-[11px] text-center text-slate-400 mt-5">
+              Hidden route — not linked from public customer NFC cards.
+            </p>
+          </div>
+        </div>
+      `;
+    }
+
+    function setLoginRole(role) {
+      state.loginRole = role;
+      render();
+    }
+
+    function handleDemoLogin(e) {
+      e.preventDefault();
+      if (state.loginRole === 'owner') {
+        switchView('owner');
+        showToast('Signed in to Owner Admin');
+      } else {
+        switchView('business');
+        showToast('Signed in to Business Portal');
+      }
+    }
+
+    // =========================================================================
+    // Main Render Engine
+    // =========================================================================
+    function render() {
+      const app = document.getElementById('app');
+      if (state.currentView === 'customer') app.innerHTML = renderCustomerView();
+      else if (state.currentView === 'business') app.innerHTML = renderBusinessPortal();
+      else if (state.currentView === 'owner') app.innerHTML = renderOwnerAdmin();
+      else if (state.currentView === 'login') app.innerHTML = renderLoginGate();
+
+      updateSwitcherUI();
+      if (window.lucide) {
+        lucide.createIcons();
+      }
+    }
+
+    // Initial Boot
+    window.addEventListener('DOMContentLoaded', () => {
+      applyTheme();
+      render();
+    });
+  </script>
+</body>
+</html>
