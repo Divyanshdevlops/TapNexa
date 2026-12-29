@@ -1,0 +1,34 @@
+rules_version = '2';
+// TapNexa Firestore rules — reconstructed from the collections used in js/app.js
+// (businesses, cards, config/owner).
+// IMPORTANT: This file is for reference/version control. Before publishing,
+// compare it with the rules currently live in the Firebase console
+// (tapnexa-baa2d → Firestore → Rules) and test customer card links (?c=CODE),
+// business links (?b=slug), portal links (?portal=slug) and owner login.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email == 'pvtdivyansh9@gmail.com';
+    }
+
+    // Businesses: public read (customer review page + client portal
+    // load a business by slug), owner-only write.
+    match /businesses/{slug} {
+      allow read: if true;
+      allow create, update, delete: if isOwner();
+    }
+
+    // Dynamic QR / NFC cards: public read (a tapped card resolves
+    // ?c=CODE to its assigned business), owner-only write.
+    match /cards/{cardId} {
+      allow read: if true;
+      allow create, update, delete: if isOwner();
+    }
+
+    // Owner config (brand settings): owner-only.
+    match /config/{docId} {
+      allow read, write: if isOwner();
+    }
+  }
+}

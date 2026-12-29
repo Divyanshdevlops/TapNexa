@@ -21,9 +21,22 @@ A customer simply **taps the card** (or scans the QR code) at the counter, picks
 
 ## 🛠️ Built With
 
-- HTML · CSS · JavaScript
+- HTML · CSS · JavaScript (Tailwind CSS)
 - Firebase (Authentication + Firestore)
 - Netlify hosting
+
+## 📁 Project Structure
+
+```
+index.html            App shell (customer, portal and owner routes)
+css/styles.css        Custom styles
+js/tailwind-config.js Tailwind theme configuration
+js/firebase-config.js Firebase web config + owner email
+js/app.js             Application logic
+firestore.rules       Firestore security rules (reference copy — see note)
+```
+
+> **Note:** `firestore.rules` is a reference copy reconstructed from the code. Before publishing it, compare with the rules currently live in the Firebase console and test card links, portal links and owner login.
 
 ## 🎯 Who It's For
 
