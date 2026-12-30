@@ -4,7 +4,7 @@
 
 A customer simply **taps the card** (or scans the QR code) at the counter, picks a star rating, chooses a few keywords, and TapNexa instantly writes a natural review for them. One tap copies it and opens Google — paste, post, done. The whole thing takes under 30 seconds.
 
-🌐 **Live:** https://gettapnexa.netlify.app
+🌐 **Live:** https://gettapnexa.web.app
 
 ---
 
