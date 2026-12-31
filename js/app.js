@@ -659,7 +659,7 @@ function renderScanTile() {
     '<button class="btn btn-block" onclick="startScan()">Scan with camera</button>' +
     '<label for="manual-code">Or enter the card code</label>' +
     '<div class="flex"><input id="manual-code" class="field" style="flex:1" placeholder="e.g. TNX-0001" autocomplete="off" enterkeyhint="go" />' +
-    '<button class="btn btn-ghost" onclick="manualAssign()">Find</button></div>' +
+    '<button class="btn" onclick="manualAssign()">Find</button></div>' +
     '<div id="scan-result" class="mt">' + (S.scanResult ? scanResultHtml(S.scanResult) : '') + '</div></div>';
 }
 function extractCode(text) {
@@ -693,7 +693,7 @@ function scanResultHtml(r) {
 }
 function bizOptionsSelect(card) {
   const code = card.cardId || card.id;
-  return '<select class="field" style="width:auto;max-width:190px" onchange="assignCard(\'' + esc(code) + '\', this.value)">' +
+  return '<select class="field assign-select" style="width:auto;max-width:190px" onchange="assignCard(\'' + esc(code) + '\', this.value)">' +
     '<option value="">Assign to…</option>' +
     S.businesses.map(b => '<option value="' + esc(b.slug || b.id) + '">' + esc(b.name) + '</option>').join('') +
     '</select>';
@@ -903,7 +903,7 @@ function cardHtml(card) {
     assignHtml = '<span class="small muted">Enable this card to assign it.</span>';
   }
   const holdBtn = status === 'disabled'
-    ? '<button class="btn btn-ghost btn-sm" onclick="setDisabled(\'' + esc(code) + '\', false)">Enable</button>'
+    ? '<button class="btn btn-sm" onclick="setDisabled(\'' + esc(code) + '\', false)">Enable</button>'
     : '<button class="btn btn-danger-ghost btn-sm hold-btn" data-hold="' + esc(code) + '"><span class="hold-fill"></span>Hold to disable</button>';
   return '<div class="qr-card">' +
     '<div class="flex"><span class="code">' + esc(code) + '</span>' + pill + '<span class="spacer"></span>' +
@@ -914,7 +914,7 @@ function cardHtml(card) {
     '<div class="flex mb">' +
       '<button class="btn btn-ghost btn-sm" onclick="copyText(\'' + esc(cardUrl(code)) + '\',\'Card link copied\')">Copy link</button>' +
       '<button class="btn btn-ghost btn-sm" onclick="downloadQr(\'' + esc(code) + '\')">Download QR</button>' +
-      '<button class="btn btn-ghost btn-sm" onclick="writeNfc(\'' + esc(code) + '\')">Write to NFC tag</button>' +
+      '<button class="btn btn-sm" onclick="writeNfc(\'' + esc(code) + '\')">Write to NFC tag</button>' +
     '</div>' + assignHtml +
     '<div class="flex mt">' + holdBtn + '</div></div>';
 }
