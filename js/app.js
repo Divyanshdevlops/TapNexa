@@ -694,7 +694,7 @@ function scanResultHtml(r) {
 function bizOptionsSelect(card) {
   const code = card.cardId || card.id;
   return '<select class="field assign-select" onchange="assignCard(\'' + esc(code) + '\', this.value)">' +
-    '<option value="">Assign to…</option>' +
+    '<option value="">Assign to business…</option>' +
     S.businesses.map(b => '<option value="' + esc(b.slug || b.id) + '">' + esc(b.name) + '</option>').join('') +
     '</select>';
 }
@@ -917,9 +917,10 @@ function cardHtml(card) {
       '<div class="qr-box"><canvas data-qr="' + esc(code) + '" width="112" height="112"></canvas></div>' +
       '<div class="card-meta">' +
         '<div class="card-batch">' + esc(card.batchId || 'No batch') + '</div>' +
-        assignHtml +
+        '<div class="card-state">' + (status === 'live' ? 'Assigned & locked' : status === 'free' ? 'Free — ready to assign' : 'Disabled') + '</div>' +
       '</div>' +
     '</div>' +
+    '<div class="card-assign">' + assignHtml + '</div>' +
     '<div class="link-line">' + esc(cardUrl(code)) + '</div>' +
     '<div class="card-actions">' +
       '<button class="btn btn-sm card-action-primary" onclick="writeNfc(\'' + esc(code) + '\')">Write to NFC tag</button>' +
