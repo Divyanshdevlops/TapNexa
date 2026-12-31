@@ -693,7 +693,7 @@ function scanResultHtml(r) {
 }
 function bizOptionsSelect(card) {
   const code = card.cardId || card.id;
-  return '<select class="field assign-select" style="width:auto;max-width:190px" onchange="assignCard(\'' + esc(code) + '\', this.value)">' +
+  return '<select class="field assign-select" onchange="assignCard(\'' + esc(code) + '\', this.value)">' +
     '<option value="">Assign to…</option>' +
     S.businesses.map(b => '<option value="' + esc(b.slug || b.id) + '">' + esc(b.name) + '</option>').join('') +
     '</select>';
@@ -895,28 +895,40 @@ function cardHtml(card) {
     : '<span class="pill pill-off">Disabled</span>';
   let assignHtml;
   if (status === 'live') {
-    assignHtml = '<div class="flex"><span class="small">🔒 ' + esc(biz ? biz.name : card.businessSlug) + '</span><span class="spacer"></span>' +
-      '<button class="btn btn-ghost btn-sm" onclick="unassignCard(\'' + esc(code) + '\')">Unassign</button></div>';
+    assignHtml = '<div class="assigned-pill" title="Locked to this business">' +
+      '<span class="assigned-lock" aria-hidden="true">🔒</span>' +
+      '<span class="assigned-name">' + esc(biz ? biz.name : card.businessSlug) + '</span>' +
+      '<span class="assigned-tag">Assigned</span></div>';
   } else if (status === 'free') {
     assignHtml = bizOptionsSelect(card);
   } else {
-    assignHtml = '<span class="small muted">Enable this card to assign it.</span>';
+    assignHtml = '<div class="assigned-pill is-off"><span class="assigned-name">Enable this card to assign it.</span></div>';
   }
   const holdBtn = status === 'disabled'
-    ? '<button class="btn btn-sm" onclick="setDisabled(\'' + esc(code) + '\', false)">Enable</button>'
-    : '<button class="btn btn-danger-ghost btn-sm hold-btn" data-hold="' + esc(code) + '"><span class="hold-fill"></span>Hold to disable</button>';
-  return '<div class="qr-card">' +
-    '<div class="flex"><span class="code">' + esc(code) + '</span>' + pill + '<span class="spacer"></span>' +
-    '<span class="small muted">' + (Number(card.scans) || 0) + ' scans</span></div>' +
-    '<div class="small muted">' + esc(card.batchId || 'No batch') + '</div>' +
-    '<div class="qr-box mt"><canvas data-qr="' + esc(code) + '" width="112" height="112"></canvas></div>' +
+    ? '<button class="btn btn-sm card-control" onclick="setDisabled(\'' + esc(code) + '\', false)">Enable card</button>'
+    : '<button class="btn btn-danger-ghost btn-sm hold-btn card-control" data-hold="' + esc(code) + '"><span class="hold-fill"></span>Hold to disable</button>';
+  const dangerHtml = status === 'live'
+    ? '<button class="btn btn-ghost btn-sm card-control" onclick="unassignCard(\'' + esc(code) + '\')">Unassign</button>' + holdBtn
+    : holdBtn;
+  return '<div class="qr-card is-' + status + '">' +
+    '<div class="card-head"><span class="code">' + esc(code) + '</span>' + pill +
+    '<span class="card-scans">' + (Number(card.scans) || 0) + ' scans</span></div>' +
+    '<div class="card-main">' +
+      '<div class="qr-box"><canvas data-qr="' + esc(code) + '" width="112" height="112"></canvas></div>' +
+      '<div class="card-meta">' +
+        '<div class="card-batch">' + esc(card.batchId || 'No batch') + '</div>' +
+        assignHtml +
+      '</div>' +
+    '</div>' +
     '<div class="link-line">' + esc(cardUrl(code)) + '</div>' +
-    '<div class="flex mb">' +
-      '<button class="btn btn-ghost btn-sm" onclick="copyText(\'' + esc(cardUrl(code)) + '\',\'Card link copied\')">Copy link</button>' +
-      '<button class="btn btn-ghost btn-sm" onclick="downloadQr(\'' + esc(code) + '\')">Download QR</button>' +
-      '<button class="btn btn-sm" onclick="writeNfc(\'' + esc(code) + '\')">Write to NFC tag</button>' +
-    '</div>' + assignHtml +
-    '<div class="flex mt">' + holdBtn + '</div></div>';
+    '<div class="card-actions">' +
+      '<button class="btn btn-sm card-action-primary" onclick="writeNfc(\'' + esc(code) + '\')">Write to NFC tag</button>' +
+      '<div class="card-actions-row">' +
+        '<button class="btn btn-ghost btn-sm" onclick="copyText(\'' + esc(cardUrl(code)) + '\',\'Card link copied\')">Copy link</button>' +
+        '<button class="btn btn-ghost btn-sm" onclick="downloadQr(\'' + esc(code) + '\')">Download QR</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="card-danger">' + dangerHtml + '</div></div>';
 }
 function drawCardQrs() {
   const draw = () => document.querySelectorAll('canvas[data-qr]').forEach(cv => {
