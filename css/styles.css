@@ -310,3 +310,9 @@ h2.section{font-size:var(--fs-lg);line-height:1.2}
   .star{width:52px}
   .row{gap:8px;padding:16px}
 }
+
+/* Laptop-only softer ambient: bigger, wider spread, lower peak (phone unchanged) laptop-soft-ambient-v1 */
+@media(min-width:1024px){
+  .glow{--gw:clamp(920px,74vw,1220px);--gh:clamp(780px,96vh,1020px);filter:blur(96px) saturate(1.05);opacity:.82;background:radial-gradient(closest-side,rgba(255,226,160,.52),rgba(255,196,96,.44) 22%,rgba(255,140,0,.34) 42%,rgba(234,88,12,.20) 62%,rgba(154,52,18,.09) 80%,transparent 94%),radial-gradient(closest-side at 42% 42%,rgba(255,170,0,.24),transparent 72%)}
+  .glow::after{inset:20%;background:radial-gradient(closest-side,rgba(255,240,205,.55),rgba(255,190,60,.38) 48%,rgba(255,110,0,.16) 74%,transparent 92%)}
+}
