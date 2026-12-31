@@ -11,7 +11,7 @@ A customer simply **taps the card** (or scans the QR code) at the counter, picks
 ## ✨ Version 2
 
 - **Customer page** — dark layered glass with fire-amber ambient light, star rating, sentiment chips, organic review drafts that never repeat, copy & post on Google, business social links (Instagram, WhatsApp, Google, website)
-- **Google Maps link → review link** — paste a Maps link while adding a business; TapNexa generates the direct star-rating review link automatically (Copy / Test built in)
+- **Google review link** — paste the business's Google review link while adding a business (Copy / Test built in); customers land straight on the star-rating page
 - **QR Manager** — print-first-assign-later batches of 10 / 15 / 20 with unique batch IDs, downloadable print sheet, classic black-and-white QRs carrying the full `https://gettapnexa.web.app/?c=CODE` link
 - **Scan & Assign** — camera opens directly from the top tile; assigned cards stay locked to their business, free cards get an assign dropdown, hold-to-disable with red fill
 - **NFC** — copyable card link for NFC Tools, plus Write to NFC tag from the browser on Android Chrome (iPhone cannot write tags from the browser)
@@ -55,7 +55,7 @@ Built by **Divyansh and Harshit Bindal** — Ascendra builds websites and digita
 
 1. **Generate a batch** of 10, 15 or 20 cards in QR Manager and download the print sheet.
 2. **Print first, assign later** — every card carries a unique code (`TNX-0001`, …) as a classic black-and-white QR and an NFC-ready link: `https://gettapnexa.web.app/?c=CODE`.
-3. **Add the business** — paste its Google Maps link and TapNexa generates the direct Google star-rating review link automatically.
+3. **Add the business** — paste its Google review link; it is stored as-is and customers open it directly.
 4. **Scan & Assign** — point the camera at a printed card, pick the business, done. Assigned cards stay locked; they can be unassigned or disabled (hold-to-disable) any time, with undo.
 5. **Customer taps or scans** — star rating, a few keyword chips, an organic-sounding review draft they can edit, then Copy & post on Google.
 

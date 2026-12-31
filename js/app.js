@@ -151,66 +151,6 @@ function fmtTime(iso) {
   } catch (e) { return ''; }
 }
 
-/* ---------- Google Maps link -> review link ---------- */
-/* Direct star page needs a Place ID (ChIJ...). Short share links
-   (maps.app.goo.gl) hide it, so without one we NEVER send the customer
-   to a plain Maps page: best fallback is a Google Search reviews query
-   for "<business> <city> reviews", which lands on the reviews panel
-   with the Write a review button. */
-function reviewSearchUrl(q) {
-  return 'https://www.google.com/search?q=' + encodeURIComponent(q + ' reviews');
-}
-function mapsToReviewLink(raw, name, city) {
-  const link = String(raw || '').trim();
-  const fallbackQ = [name, city].filter(Boolean).join(' ').trim();
-  if (!link) {
-    return fallbackQ
-      ? { url: reviewSearchUrl(fallbackQ), kind: 'search',
-          note: 'No Maps link: customers land on Google Search reviews for this business. Paste the full browser address-bar Maps link for the direct star page.' }
-      : { url: '', kind: 'none', note: '' };
-  }
-  if (/search\.google\.com\/local\/writereview/i.test(link) || /g\.page\/r\//i.test(link)) {
-    return { url: link, kind: 'direct', note: 'Direct star-rating page — best for customers.' };
-  }
-  let decoded = link;
-  try { decoded = decodeURIComponent(link); } catch (e) {}
-  const pid = decoded.match(/place_?id[:=]([A-Za-z0-9_-]+)/i) ||
-              decoded.match(/!1s(ChIJ[A-Za-z0-9_-]+)/) ||
-              decoded.match(/\b(ChIJ[A-Za-z0-9_-]{10,})\b/);
-  if (pid) {
-    return { url: 'https://search.google.com/local/writereview?placeid=' + pid[1], kind: 'direct',
-             note: 'Direct star-rating page — best for customers.' };
-  }
-  const isShort = /maps\.app\.goo\.gl|goo\.gl\/maps|share\.google/i.test(link);
-  const placeName = decoded.match(/\/maps\/place\/([^/@?]+)/);
-  const queryParam = decoded.match(/[?&]query=([^&]+)/) || decoded.match(/[?&]q=([^&]+)/);
-  let q = placeName ? placeName[1].replace(/\+/g, ' ')
-        : (queryParam && !/^https?:/i.test(queryParam[1]) ? queryParam[1].replace(/\+/g, ' ') : fallbackQ);
-  q = String(q || '').replace(/\s+reviews?$/i, '').trim();
-  if (q && city && !q.toLowerCase().includes(String(city).toLowerCase())) q += ' ' + city;
-  if (q) {
-    return { url: reviewSearchUrl(q), kind: 'search',
-             note: isShort
-               ? 'Short link warning: the Place ID is hidden in this link, so customers cannot land directly on the star page. They will land on Google Search reviews instead. For the direct star page, open the business in Google Maps in a browser and paste the full address-bar link here.'
-               : 'No Place ID found in this link, so customers will land on Google Search reviews, not the direct star page. Paste the full browser address-bar Maps link for the direct star page.' };
-  }
-  return { url: '', kind: 'invalid',
-           note: 'Could not read this link. Paste the full Google Maps link from your browser address bar.' };
-}
-/* Runtime conversion: old businesses may have a raw Maps link stored in
-   googleReviewUrl (or only googleMapsUrl). Always resolve to a review
-   destination at click time, never a plain Maps page. */
-function resolveReviewUrl(biz) {
-  if (!biz) return '';
-  for (const candidate of [biz.googleReviewUrl, biz.googleMapsUrl]) {
-    if (!candidate) continue;
-    const { url } = mapsToReviewLink(candidate, biz.name, biz.city);
-    if (url) return url;
-  }
-  const q = [biz.name, biz.city].filter(Boolean).join(' ').trim();
-  return q ? reviewSearchUrl(q) : '';
-}
-
 /* ---------- organic review generator ---------- */
 const TAG_PHRASES = {
   'great service': ['the service was genuinely good', 'service was quick and polite', 'they really take care of customers'],
@@ -333,7 +273,7 @@ function socialsHtml(biz) {
   const items = [
     ['instagram', biz && safeUrl(biz.instagramUrl), 'Instagram'],
     ['whatsapp', biz && biz.whatsappNumber ? 'https://wa.me/' + String(biz.whatsappNumber).replace(/[^0-9]/g, '') : '', 'WhatsApp'],
-    ['google', biz && safeUrl(resolveReviewUrl(biz)), 'Google reviews'],
+    ['google', biz && safeUrl(biz.googleReviewUrl), 'Google reviews'],
     ['web', biz && safeUrl(biz.websiteUrl), 'Website'],
   ];
   return '<div class="socials">' + items.map(([icon, url, label]) =>
@@ -433,8 +373,9 @@ async function copyAndPost() {
   const text = box ? box.value.trim() : S.review;
   if (!text) { toast('Write a few words first'); vibrate(V.error); return; }
   await copyText(text, 'Review copied — paste it on Google');
-  const url = resolveReviewUrl(S.custBiz);
+  const url = safeUrl(S.custBiz && S.custBiz.googleReviewUrl);
   if (url) setTimeout(() => window.open(url, '_blank', 'noopener'), 450);
+  else toast('Review link not added yet');
 }
 
 /* ---------- admin ---------- */
@@ -592,8 +533,8 @@ function renderAddBusiness() {
       '<input id="biz-name" class="field" value="' + esc(b.name || '') + '" placeholder="e.g. Hungry Holic" autocomplete="off" /></div>' +
       '<div><label for="biz-city">City / area</label>' +
       '<input id="biz-city" class="field" value="' + esc(b.city || '') + '" placeholder="e.g. Ambala City" autocomplete="off" /></div></div>' +
-      '<label for="biz-maps">Google Maps link</label>' +
-      '<input id="biz-maps" class="field" value="' + esc(b.googleMapsUrl || '') + '" placeholder="Paste the Google Maps link" autocomplete="off" oninput="previewReviewLink()" />' +
+      '<label for="biz-review">Google review link</label>' +
+      '<input id="biz-review" class="field" value="' + esc(b.googleReviewUrl || '') + '" placeholder="Paste the Google review link" autocomplete="off" oninput="previewReviewLink()" />' +
       '<div id="review-link-preview" class="mt"></div>' +
       '<div class="grid2"><div><label for="biz-ig">Instagram link</label>' +
       '<input id="biz-ig" class="field" value="' + esc(b.instagramUrl || '') + '" placeholder="https://instagram.com/…" autocomplete="off" /></div>' +
@@ -619,19 +560,16 @@ function cancelEditBiz() { S.editingSlug = ''; S.addBizOpen = false; render(); }
 function previewReviewLink() {
   const box = $('review-link-preview');
   if (!box) return;
-  const maps = $('biz-maps').value.trim();
-  if (!maps) { box.innerHTML = ''; return; }
-  const { url, note, kind } = mapsToReviewLink(maps, $('biz-name').value.trim(), $('biz-city').value.trim());
-  if (!url) { box.innerHTML = '<p class="small" style="color:#ff9a9a">' + esc(note) + '</p>'; return; }
-  const dest = kind === 'direct'
-    ? 'Customer lands on: Google star-rating page (direct)'
-    : 'Customer lands on: Google Search reviews (NOT the direct star page)';
-  box.innerHTML = '<div class="row" style="margin:0"><div class="grow"><div class="title small">Generated review link</div>' +
-    '<div class="sub" style="overflow-wrap:anywhere">' + esc(url) + '</div>' +
-    '<div class="sub" style="font-weight:700;color:' + (kind === 'direct' ? '#7ee2a0' : '#ffcf7a') + '">' + esc(dest) + '</div>' +
-    '<div class="sub">' + esc(note) + '</div></div>' +
-    '<button type="button" class="btn btn-ghost btn-sm" onclick="copyText(\'' + esc(url) + '\',\'Review link copied\')">Copy</button>' +
+  const url = safeUrl($('biz-review').value);
+  if (!url) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="row" style="margin:0"><div class="grow"><div class="title small">Google review link</div>' +
+    '<div class="sub" style="overflow-wrap:anywhere">' + esc(url) + '</div></div>' +
+    '<button type="button" class="btn btn-ghost btn-sm" onclick="copyReviewLink()">Copy</button>' +
     '<a class="btn btn-ghost btn-sm" href="' + esc(url) + '" target="_blank" rel="noopener">Test</a></div>';
+}
+function copyReviewLink() {
+  const url = safeUrl($('biz-review').value);
+  if (url) copyText(url, 'Review link copied');
 }
 
 async function saveBusiness(e) {
@@ -640,16 +578,15 @@ async function saveBusiness(e) {
   const err = $('biz-error');
   const fail = m => { err.textContent = m; err.classList.add('show'); vibrate(V.error); };
   if (!name) { fail('Enter the business name.'); $('biz-name').classList.add('shake'); return false; }
-  const maps = $('biz-maps').value.trim();
   const city = $('biz-city').value.trim();
-  const { url: reviewUrl } = mapsToReviewLink(maps, name, city);
+  const reviewUrl = safeUrl($('biz-review').value);
   const slug = S.editingSlug || slugify(name);
   if (!slug) { fail('Enter a valid business name.'); return false; }
   if (!S.editingSlug && bizBySlug(slug)) { fail('A business with this name already exists. Edit it from Overview.'); return false; }
   const tags = $('biz-tags').value.split(',').map(t => t.trim()).filter(Boolean);
   const data = {
     name, slug, city,
-    googleMapsUrl: maps,
+    googleMapsUrl: '',
     googleReviewUrl: reviewUrl,
     instagramUrl: safeUrl($('biz-ig').value),
     whatsappNumber: $('biz-wa').value.replace(/[^0-9]/g, ''),
