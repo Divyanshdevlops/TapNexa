@@ -1,1157 +1,1036 @@
-// =========================================================================
-// CONFIGURATION & FIREBASE INIT
-// =========================================================================
-const THEME_KEY = 'tapnexa_theme_mode';
-const PORTAL_SESSION_PREFIX = 'tapnexa_portal_auth_';
-const DEFAULT_TAGS = ['Great Service', 'Friendly Staff', 'Fast & Clean', 'Value for Money'];
+// TapNexa V2 — Reel Glass UI, real Firebase backend
+// Data model (existing Firestore rules, no weakening):
+//   businesses/{slug}  public read, owner write
+//   cards/{CODE}       public read, owner write
+//   config/batches     owner only  { list: [...] }
+//   config/activity    owner only  { list: [...] }
+// Scan-count increment by customers needs one extra rules line (see README);
+// until published it fails silently and everything else works.
 
+const SITE_URL = 'https://gettapnexa.web.app';
+const DEFAULT_TAGS = ['Great Service', 'Friendly Staff', 'Fast & Clean', 'Value for Money', 'Good Ambience', 'Worth the Price'];
 
-let db = null;
-let auth = null;
+let db = null, auth = null;
 try {
   if (typeof firebase !== 'undefined') {
     if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
     db = firebase.firestore();
     auth = firebase.auth();
   }
-} catch (err) {
-  console.error('Firebase init failed:', err);
-}
+} catch (e) { console.error('Firebase init failed', e); }
 
-// URL Route Params
-const params = new URLSearchParams(window.location.search);
-const routeCardId = (params.get('c') || '').trim();
-const routeBusinessSlug = (params.get('b') || '').trim();
-const routePortalSlug = (params.get('portal') || '').trim();
+const params = new URLSearchParams(location.search);
+const routeCode = (params.get('c') || '').trim().toUpperCase();
+const routeSlug = (params.get('b') || '').trim();
 
-// App State
-const state = {
+const S = {
+  view: 'customer',           // customer | admin
   loading: true,
-  loadingText: 'Loading TapNexa...',
-  dbError: '',
-  ownerUser: null,
-  ownerAuthError: '',
-  ownerConfig: { brandName: 'TapNexa' },
-  activeTab: 'businesses', // businesses | cards | preview
-  businesses: [],
-  cards: [],
-  selectedPreviewSlug: '',
-  // Customer route state
-  customerCard: null,
-  customerBusiness: null,
-  selectedTags: [...DEFAULT_TAGS.slice(0, 2)],
-  selectedRating: 5,
-  generatedReview: '',
-  // Portal route state
-  portalBusiness: null,
-  portalAuthed: false,
-  portalReplyInput: '',
-  portalReplyTone: 'Warm & Professional',
-  portalReplyOutput: '',
+  error: '',
+  user: null,
+  businesses: [], cards: [], batches: [], activity: [],
+  adminTab: 'overview',       // overview | qr
+  addBizOpen: false, editingSlug: '',
+  batchSize: 10,
+  cardSearch: '', cardFilter: 'all',
+  // customer
+  custBiz: null, custCard: null, custState: 'loading', // loading|ok|inactive|notfound|generic
+  rating: 5, tags: [], review: '', seenReviews: new Set(), reviewEdited: false,
+  scanResult: null,
 };
 
-// =========================================================================
-// THEME & UTILITIES
-// =========================================================================
-function applyTheme(theme) {
-  const html = document.documentElement;
-  if (theme === 'light') {
-    html.classList.remove('dark');
-  } else {
-    html.classList.add('dark');
-  }
-  localStorage.setItem(THEME_KEY, theme);
-}
-
-function toggleTheme() {
-  const isDark = document.documentElement.classList.contains('dark');
-  applyTheme(isDark ? 'light' : 'dark');
-}
-
-(function initTheme() {
-  const saved = localStorage.getItem(THEME_KEY);
-  applyTheme(saved === 'light' ? 'light' : 'dark');
-})();
-
-function escapeHtml(str) {
-  return String(str == null ? '' : str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function slugify(str) {
-  return String(str || '')
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-function baseUrl() {
-  return window.location.origin + window.location.pathname;
-}
-
-function qrImgUrl(url, size = 240) {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=8&data=${encodeURIComponent(url)}`;
-}
+/* ---------- utilities ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const slugify = s => String(s||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+const cardUrl = code => SITE_URL + '/?c=' + encodeURIComponent(code);
+const bizBySlug = slug => S.businesses.find(b => (b.slug || b.id) === slug);
+const nowIso = () => new Date().toISOString();
+function vibrate(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+const V = { tap: 20, select: 25, success: [30,50,30], error: [90,50,90], remove: [50,40,50] };
 
 let toastTimer = null;
-function showToast(msg) {
-  const el = document.getElementById('toast');
-  const text = document.getElementById('toast-msg');
-  if (!el || !text) return;
-  text.textContent = msg;
-  el.classList.remove('opacity-0', 'translate-y-2');
-  el.classList.add('opacity-100', 'translate-y-0');
+function toast(msg, actionLabel, actionFn) {
+  const el = $('toast');
+  el.innerHTML = esc(msg) + (actionLabel ? ' <button id="toast-action">' + esc(actionLabel) + '</button>' : '');
+  el.classList.add('show');
+  if (actionLabel && actionFn) $('toast-action').onclick = () => { hideToast(); actionFn(); };
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.classList.add('opacity-0', 'translate-y-2');
-    el.classList.remove('opacity-100', 'translate-y-0');
-  }, 2400);
+  toastTimer = setTimeout(hideToast, actionLabel ? 6000 : 2600);
 }
+function hideToast() { $('toast').classList.remove('show'); }
 
-function setLoading(flag, text = 'Loading TapNexa...') {
-  state.loading = flag;
-  state.loadingText = text;
-}
-
-function formatFirestoreError(err) {
-  if (!err) return 'Database error.';
-  if (err.code === 'permission-denied') {
-    return 'Permission denied by Firestore Security Rules. Make sure you are signed in as ' + OWNER_EMAIL + '.';
-  }
-  return err.message || String(err);
-}
-
-async function copyText(text, msg = 'Copied to clipboard') {
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast(msg);
-  } catch (e) {
+async function copyText(text, msg) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
     const ta = document.createElement('textarea');
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-    showToast(msg);
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (err) {}
+    ta.remove();
   }
+  vibrate(V.success);
+  toast(msg || 'Copied');
 }
 
-function openModal(html) {
-  const root = document.getElementById('modal-root');
-  root.innerHTML = html;
-  root.classList.remove('hidden');
-  root.classList.add('flex');
-}
+function openModal(html) { const r = $('modal-root'); r.innerHTML = html; r.classList.remove('hidden'); }
+function closeModal() { stopCamera(); const r = $('modal-root'); r.innerHTML = ''; r.classList.add('hidden'); }
 
-function closeModal() {
-  const root = document.getElementById('modal-root');
-  root.innerHTML = '';
-  root.classList.add('hidden');
-  root.classList.remove('flex');
-}
+/* Ambient glow: scroll down expands (stays), scroll up shrinks. No vertical drift. */
+(function ambient() {
+  let ticking = false;
+  function update() {
+    const max = Math.max(1, document.documentElement.scrollHeight - innerHeight);
+    const p = Math.min(1, Math.max(0, scrollY / Math.min(max, 900)));
+    document.documentElement.style.setProperty('--glow', p.toFixed(3));
+    ticking = false;
+  }
+  addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
+  update();
+})();
 
-// =========================================================================
-// REVIEW & AI REPLY GENERATORS (CLIENT-SAFE, NO EXPOSED API KEY)
-// =========================================================================
-function generateCustomerReviewText(biz, rating, tags) {
-  const name = biz ? biz.name : 'this business';
-  const city = biz && biz.city ? ` in ${biz.city}` : '';
-  const cleanTags = (tags && tags.length ? tags : ['great service']).map(t => t.toLowerCase());
-  const tagPhrase =
-    cleanTags.length === 1
-      ? cleanTags[0]
-      : `${cleanTags.slice(0, -1).join(', ')} and ${cleanTags[cleanTags.length - 1]}`;
-
-  if (rating >= 5) {
-    const templates = [
-      `Had an amazing experience at ${name}${city}! Really appreciated the ${tagPhrase}. Definitely recommending them to friends and family.`,
-      `5 stars for ${name}! Everything stood out, especially their ${tagPhrase}. I will gladly visit again.`,
-      `Loved my visit to ${name}${city}. Top-notch ${tagPhrase} from start to finish. Keep up the great work!`,
-    ];
-    return templates[Math.floor(Math.random() * templates.length)];
+/* Keyboard awareness */
+(function keyboard() {
+  if (!window.visualViewport) return;
+  const vv = window.visualViewport;
+  function onResize() {
+    document.body.classList.toggle('kb-open', vv.height < innerHeight * 0.78);
   }
-  if (rating === 4) {
-    return `Really good experience at ${name}${city}. Enjoyed the ${tagPhrase}. Would happily recommend giving them a try!`;
-  }
-  return `Visited ${name}${city} recently. Good ${tagPhrase}, with a little room to make the experience even better next time.`;
-}
-
-function generateOwnerReplyText(biz, customerReview, tone) {
-  const name = biz ? biz.name : 'our team';
-  const snippet = (customerReview || '').trim();
-  const mentionsNegative = /bad|worst|slow|rude|disappoint|poor|dirty|overpriced|wait/i.test(snippet);
-
-  if (mentionsNegative) {
-    return `Thank you for sharing your honest feedback with ${name}. We are sorry your experience did not meet expectations. Please reach out to us directly so we can make this right for you.`;
-  }
-  if (tone === 'Short & Crisp') {
-    return `Thank you so much for visiting ${name}! We appreciate your support and hope to see you again soon.`;
-  }
-  if (tone === 'Friendly & Casual') {
-    return `Thanks a ton for the kind words! So glad you had a great time at ${name}. Can't wait to welcome you back soon!`;
-  }
-  return `Thank you for taking the time to review ${name}! We truly appreciate your kind words and are thrilled you had a great experience. Looking forward to serving you again soon.`;
-}
-
-// =========================================================================
-// ROUTE LOADERS
-// =========================================================================
-async function loadCustomerRoute() {
-  if (!db) {
-    state.dbError = 'Firebase SDK could not initialize.';
-    state.loading = false;
-    render();
-    return;
-  }
-  try {
-    let slug = routeBusinessSlug;
-    if (routeCardId) {
-      const cardRef = db.collection('cards').doc(routeCardId);
-      const cardDoc = await cardRef.get();
-      if (!cardDoc.exists) {
-        state.customerCard = null;
-        state.customerBusiness = null;
-        state.loading = false;
-        render();
-        return;
-      }
-      state.customerCard = { id: cardDoc.id, ...cardDoc.data() };
-      slug = state.customerCard.businessSlug || '';
+  vv.addEventListener('resize', onResize);
+  document.addEventListener('focusin', e => {
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
+      setTimeout(() => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 250);
     }
+  });
+})();
 
+function greeting() {
+  const h = new Date().getHours();
+  if (h >= 5 && h < 12) return 'Good morning';
+  if (h >= 12 && h < 17) return 'Good afternoon';
+  if (h >= 17 && h < 21) return 'Good evening';
+  return 'Good night';
+}
+function fmtTime(iso) {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' +
+           d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  } catch (e) { return ''; }
+}
+
+/* ---------- Google Maps link -> review link ---------- */
+function mapsToReviewLink(raw, name, city) {
+  const link = String(raw || '').trim();
+  if (!link) return { url: '', note: '' };
+  if (/search\.google\.com\/local\/writereview/i.test(link) || /g\.page\/r\//i.test(link)) {
+    return { url: link, note: 'This is already a review link.' };
+  }
+  let decoded = link;
+  try { decoded = decodeURIComponent(link); } catch (e) {}
+  const pid = decoded.match(/place_id[:=]([A-Za-z0-9_-]+)/) ||
+              decoded.match(/!1s(ChIJ[A-Za-z0-9_-]+)/) ||
+              decoded.match(/\b(ChIJ[A-Za-z0-9_-]{10,})\b/);
+  if (pid) {
+    return { url: 'https://search.google.com/local/writereview?placeid=' + pid[1],
+             note: 'Direct star-rating page — best for customers.' };
+  }
+  const placeName = decoded.match(/\/maps\/place\/([^/@]+)/);
+  const q = placeName ? placeName[1].replace(/\+/g, ' ') : [name, city].filter(Boolean).join(' ');
+  if (q) {
+    return { url: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q),
+             note: /maps\.app\.goo\.gl|goo\.gl\/maps/.test(link)
+               ? 'Short link: place ID is hidden, so this uses the business name. Paste the full browser address-bar link for the direct star page.'
+               : 'Name-based link. Paste the full browser address-bar link for the direct star page.' };
+  }
+  return { url: '', note: 'Could not read this link. Paste the full Google Maps link from your browser address bar.' };
+}
+
+/* ---------- organic review generator ---------- */
+const TAG_PHRASES = {
+  'great service': ['the service was genuinely good', 'service was quick and polite', 'they really take care of customers'],
+  'friendly staff': ['staff were warm and helpful', 'the people here are really friendly', 'staff behaviour was lovely'],
+  'fast & clean': ['everything was clean and quick', 'place was neat, no waiting around', 'clean setup and fast service'],
+  'value for money': ['totally worth what we paid', 'prices felt fair for the quality', 'good value, honestly'],
+  'good ambience': ['the vibe of the place is nice', 'ambience felt relaxed and pleasant', 'liked the atmosphere here'],
+  'worth the price': ['worth every rupee', 'happy with what we got for the price', 'no complaints about the pricing'],
+};
+function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
+function generateReview(biz, rating, tags) {
+  const name = biz ? biz.name : 'this place';
+  const city = biz && biz.city ? biz.city : '';
+  const phrases = (tags.length ? tags : ['Great Service']).map(t => {
+    const key = t.toLowerCase();
+    return TAG_PHRASES[key] ? pick(TAG_PHRASES[key]) : t.toLowerCase();
+  });
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  const join = arr => arr.length === 1 ? arr[0] : arr.slice(0, -1).join(', ') + ' and ' + arr[arr.length - 1];
+
+  for (let attempt = 0; attempt < 40; attempt++) {
+    let text;
+    const voice = Math.floor(Math.random() * 4);
+    if (rating >= 4) {
+      if (voice === 0) text = pick(['Loved it. ', 'Great experience. ', 'Really happy. ', '']) + cap(join(phrases)) + '. ' + pick(['Will come again.', 'Recommended.', 'Coming back soon for sure.', '']);
+      else if (voice === 1) text = pick(['Visited ' + name + (city ? ' in ' + city : '') + ' recently. ', 'Went to ' + name + ' with family. ', 'Tried ' + name + ' for the first time. ']) + cap(join(phrases)) + '. ' + pick(['Overall a very good experience.', 'No complaints at all.', 'Glad we chose this place.']);
+      else if (voice === 2) text = cap(join(phrases)) + ' at ' + name + '. ' + pick(['Honestly one of the better places around here.', 'You can tell they care about quality.', 'Small things done right.']);
+      else { const lead = pick(['Honestly, ', 'To be fair, ', '']); text = lead + (lead ? join(phrases) : cap(join(phrases))) + '. ' + pick(['That is exactly what you want.', 'Rare to find this consistency.', 'Keep it up, team.']) + (city ? ' Good option in ' + city + '.' : ''); }
+      if (rating === 4) text = text.replace(/Loved it\.|Great experience\./, 'Good experience.');
+    } else if (rating === 3) {
+      text = pick([
+        'Decent visit to ' + name + '. ' + cap(join(phrases)) + ', though a few things could be better.',
+        'Average experience overall. ' + cap(join(phrases)) + '. Room to improve.',
+        'It was okay. ' + cap(join(phrases)) + '. Hoping for a better visit next time.',
+      ]);
+    } else {
+      text = pick([
+        'Not a great visit to ' + name + '. Expected better. To be fair, ' + join(phrases) + '.',
+        'Disappointed this time. ' + cap(join(phrases)) + ', but the overall experience needs work.',
+        'Below expectations. Hope the team takes feedback seriously and improves.',
+      ]);
+    }
+    text = text.replace(/\s+/g, ' ').trim();
+    if (!S.seenReviews.has(text)) { S.seenReviews.add(text); return text; }
+  }
+  return 'Good experience at ' + name + '. ' + cap(join(phrases)) + '.';
+}
+
+/* ---------- data ---------- */
+async function refreshAdmin() {
+  const [bizSnap, cardSnap, batchDoc, actDoc] = await Promise.all([
+    db.collection('businesses').get(),
+    db.collection('cards').get(),
+    db.collection('config').doc('batches').get().catch(() => null),
+    db.collection('config').doc('activity').get().catch(() => null),
+  ]);
+  S.businesses = bizSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  S.cards = cardSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.cardId || a.id).localeCompare(b.cardId || b.id));
+  S.batches = (batchDoc && batchDoc.exists && Array.isArray(batchDoc.data().list)) ? batchDoc.data().list : [];
+  S.activity = (actDoc && actDoc.exists && Array.isArray(actDoc.data().list)) ? actDoc.data().list : [];
+}
+async function logActivity(text) {
+  S.activity = [{ text, at: nowIso() }, ...S.activity].slice(0, 60);
+  try { await db.collection('config').doc('activity').set({ list: S.activity }); } catch (e) {}
+}
+async function saveBatches() {
+  await db.collection('config').doc('batches').set({ list: S.batches });
+}
+
+async function loadCustomer() {
+  S.view = 'customer';
+  if (!db) { S.custState = 'generic'; S.loading = false; render(); return; }
+  try {
+    let slug = routeSlug;
+    if (routeCode) {
+      const doc = await db.collection('cards').doc(routeCode).get();
+      if (!doc.exists) { S.custState = 'notfound'; S.loading = false; render(); return; }
+      S.custCard = { id: doc.id, ...doc.data() };
+      if (S.custCard.disabled || !S.custCard.businessSlug) {
+        S.custState = 'inactive'; S.loading = false; render(); return;
+      }
+      slug = S.custCard.businessSlug;
+      // Scan count: works once the extra rules line is published; silent otherwise.
+      db.collection('cards').doc(routeCode).update({
+        scans: firebase.firestore.FieldValue.increment(1),
+        lastScanAt: nowIso(),
+      }).catch(() => {});
+    }
     if (slug) {
       const bizDoc = await db.collection('businesses').doc(slug).get();
       if (bizDoc.exists) {
-        state.customerBusiness = { id: bizDoc.id, ...bizDoc.data() };
-        const bizTags = Array.isArray(state.customerBusiness.tags) && state.customerBusiness.tags.length
-          ? state.customerBusiness.tags
-          : DEFAULT_TAGS;
-        state.selectedTags = bizTags.slice(0, 2);
-        state.generatedReview = generateCustomerReviewText(
-          state.customerBusiness,
-          state.selectedRating,
-          state.selectedTags
-        );
-      }
-    }
-  } catch (err) {
-    state.dbError = formatFirestoreError(err);
-  } finally {
-    state.loading = false;
-    render();
+        S.custBiz = { id: bizDoc.id, ...bizDoc.data() };
+        const tags = Array.isArray(S.custBiz.tags) && S.custBiz.tags.length ? S.custBiz.tags : DEFAULT_TAGS;
+        S.tags = tags.slice(0, 2);
+        S.review = generateReview(S.custBiz, S.rating, S.tags);
+        S.custState = 'ok';
+      } else S.custState = 'inactive';
+    } else S.custState = 'generic';
+  } catch (e) {
+    S.error = 'Could not load. Please check your connection and refresh.';
+    S.custState = 'generic';
   }
+  S.loading = false;
+  render();
 }
 
-async function loadPortalRoute() {
-  if (!db) {
-    state.dbError = 'Firebase SDK could not initialize.';
-    state.loading = false;
-    render();
-    return;
-  }
-  try {
-    const bizDoc = await db.collection('businesses').doc(routePortalSlug).get();
-    if (bizDoc.exists) {
-      state.portalBusiness = { id: bizDoc.id, ...bizDoc.data() };
-      const saved = sessionStorage.getItem(PORTAL_SESSION_PREFIX + routePortalSlug);
-      if (!state.portalBusiness.portalPasscode || saved === '1') {
-        state.portalAuthed = true;
-      }
-    }
-  } catch (err) {
-    state.dbError = formatFirestoreError(err);
-  } finally {
-    state.loading = false;
-    render();
-  }
+/* ---------- shared UI pieces ---------- */
+const ICONS = {
+  history: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3.5 2"/></svg>',
+  scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg>',
+  instagram: '<svg viewBox="0 0 24 24"><path d="M12 2.2c3.2 0 3.6 0 4.9.1 3.3.1 4.8 1.7 4.9 4.9.1 1.3.1 1.6.1 4.8s0 3.6-.1 4.8c-.1 3.2-1.7 4.8-4.9 4.9-1.3.1-1.6.1-4.9.1s-3.6 0-4.8-.1c-3.3-.1-4.8-1.7-4.9-4.9C2.2 15.6 2.2 15.2 2.2 12s0-3.6.1-4.8C2.4 4 4 2.4 7.2 2.3 8.4 2.2 8.8 2.2 12 2.2Zm0 3.6a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4Zm0 10.2a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm6.4-11.8a1.4 1.4 0 1 0 0 2.9 1.4 1.4 0 0 0 0-2.9Z"/></svg>',
+  whatsapp: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm5.2 14.2c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.4-.7-2.9-1.2-4.7-4.1-4.9-4.3-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.9 2.1c.1.2.1.4 0 .6l-.4.6-.4.5c-.1.1-.3.3-.1.6.2.3.8 1.4 1.8 2.2 1.2 1.1 2.3 1.5 2.6 1.6.3.1.5.1.7-.1l1-1.2c.2-.3.4-.2.7-.1l2.1 1c.3.2.5.3.6.4 0 .1 0 .7-.2 1.2Z"/></svg>',
+  google: '<svg viewBox="0 0 24 24"><path d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.4Z"/><path d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22Z"/><path d="M6.4 14a6 6 0 0 1 0-4V7.4H3.1a10 10 0 0 0 0 9.2L6.4 14Z"/><path d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.3 3-4.1 5.6-4.1Z"/></svg>',
+  web: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/></svg>',
+};
+
+function socialsHtml(biz) {
+  const items = [
+    ['instagram', biz && biz.instagramUrl, 'Instagram'],
+    ['whatsapp', biz && biz.whatsappNumber ? 'https://wa.me/' + String(biz.whatsappNumber).replace(/[^0-9]/g, '') : '', 'WhatsApp'],
+    ['google', biz && biz.googleReviewUrl, 'Google reviews'],
+    ['web', biz && biz.websiteUrl, 'Website'],
+  ];
+  return '<div class="socials">' + items.map(([icon, url, label]) =>
+    url
+      ? '<a class="social" href="' + esc(url) + '" target="_blank" rel="noopener" aria-label="' + label + '">' + ICONS[icon] + '</a>'
+      : '<span class="social disabled" aria-hidden="true">' + ICONS[icon] + '</span>'
+  ).join('') + '</div>';
 }
 
-async function refreshOwnerData() {
-  if (!db || !state.ownerUser) return;
-  try {
-    const [bizSnap, cardSnap] = await Promise.all([
-      db.collection('businesses').get(),
-      db.collection('cards').get(),
-    ]);
-    state.businesses = bizSnap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-    state.cards = cardSnap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (a.cardId || a.id).localeCompare(b.cardId || b.id));
-    if (!state.selectedPreviewSlug && state.businesses.length) {
-      state.selectedPreviewSlug = state.businesses[0].slug || state.businesses[0].id;
-    }
-    state.dbError = '';
-  } catch (err) {
-    state.dbError = formatFirestoreError(err);
-  }
+function topTileCustomer(biz) {
+  return '<div class="glass top-tile">' +
+    '<div class="brand" id="brand-gesture" title="TapNexa"><div class="logo">N</div><div class="brand-name">TapNexa</div></div>' +
+    socialsHtml(biz) + '</div>';
+}
+function footerLinks() {
+  return '<div class="footer-links">Powered by TapNexa &nbsp;·&nbsp; <a href="/privacy.html">Privacy Policy</a> &nbsp;·&nbsp; <a href="/terms.html">Terms &amp; Conditions</a></div>';
+}
+function skeleton() {
+  return '<div class="glass top-tile"><div class="logo">N</div><div class="brand-name">TapNexa</div></div>' +
+    '<div class="skel" style="height:190px"></div><div class="skel" style="height:120px"></div><div class="skel" style="height:90px"></div>';
 }
 
-async function loadOwnerRoute() {
-  if (!auth) {
-    state.dbError = 'Firebase Auth SDK could not initialize. Check your internet connection.';
-    state.loading = false;
-    render();
-    return;
-  }
-  auth.onAuthStateChanged(async (user) => {
-    if (user && (user.email || '').toLowerCase() === OWNER_EMAIL.toLowerCase()) {
-      state.ownerUser = user;
-      state.ownerAuthError = '';
-      try {
-        const ownerDoc = await db.collection('config').doc('owner').get();
-        if (ownerDoc.exists && ownerDoc.data().brandName) {
-          state.ownerConfig = ownerDoc.data();
-        }
-      } catch (e) {
-        // Optional config doc
-      }
-      await refreshOwnerData();
-    } else if (user) {
-      state.ownerAuthError = 'Access denied. Only ' + OWNER_EMAIL + ' is authorized.';
-      await auth.signOut().catch(() => {});
-      state.ownerUser = null;
-    } else {
-      state.ownerUser = null;
-    }
-    state.loading = false;
-    render();
+/* Admin entry gesture: press-and-hold or double-tap the logo */
+function bindBrandGesture() {
+  const el = $('brand-gesture');
+  if (!el) return;
+  let timer = null, lastTap = 0;
+  const go = () => { vibrate(V.select); openAdmin(); };
+  el.addEventListener('pointerdown', () => { timer = setTimeout(go, 650); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, () => clearTimeout(timer)));
+  el.addEventListener('dblclick', go);
+  el.addEventListener('click', () => {
+    const t = Date.now();
+    if (t - lastTap < 350) go();
+    lastTap = t;
   });
 }
 
-// =========================================================================
-// OWNER AUTH ACTIONS
-// =========================================================================
-async function handleOwnerLogin(e) {
-  e.preventDefault();
-  const email = (document.getElementById('login-email').value || '').trim();
-  const pw = document.getElementById('login-pw').value || '';
-  if (!email || !pw) {
-    showToast('Enter your email and password');
-    return;
+async function openAdmin() {
+  S.view = 'admin';
+  if (S.user && (S.user.email || '').toLowerCase() === OWNER_EMAIL.toLowerCase()) {
+    S.loading = true; render();
+    try { await refreshAdmin(); } catch (e) { S.error = 'Could not load data. Check your connection.'; }
+    S.loading = false;
   }
-  if (email.toLowerCase() !== OWNER_EMAIL.toLowerCase()) {
-    state.ownerAuthError = 'Unauthorized email. Please sign in with ' + OWNER_EMAIL + '.';
-    render();
-    return;
-  }
-  setLoading(true, 'Signing in...');
-  state.ownerAuthError = '';
   render();
+}
+
+/* ---------- customer view ---------- */
+function renderCustomer() {
+  if (S.loading) return skeleton();
+  if (S.custState === 'inactive' || S.custState === 'notfound') {
+    return topTileCustomer(null) +
+      '<div class="glass tile-main empty"><div class="display">This card isn\'t active yet</div>' +
+      '<p>Please ask the business to activate this TapNexa card, then tap or scan again.</p></div>' + footerLinks();
+  }
+  if (S.custState !== 'ok' || !S.custBiz) {
+    return topTileCustomer(null) +
+      '<div class="glass tile-main empty"><div class="display">Tap. Review. Done.</div>' +
+      '<p>Scan a TapNexa card or QR code at a business to leave your review in under 30 seconds.</p>' +
+      (S.error ? '<p class="mt" style="color:#ff9a9a">' + esc(S.error) + '</p>' : '') +
+      '</div>' + footerLinks();
+  }
+  const biz = S.custBiz;
+  const tags = Array.isArray(biz.tags) && biz.tags.length ? biz.tags : DEFAULT_TAGS;
+  const stars = [1,2,3,4,5].map(n =>
+    '<button class="star' + (n <= S.rating ? ' on' : '') + '" onclick="setRating(' + n + ')" aria-label="' + n + ' stars">★</button>'
+  ).join('');
+  const chips = tags.map(t =>
+    '<button class="chip' + (S.tags.includes(t) ? ' on' : '') + '" onclick="toggleTag(\'' + esc(t).replace(/'/g, "\\'") + '\')">' + esc(t) + '</button>'
+  ).join('');
+  return topTileCustomer(biz) +
+    '<div class="glass tile-main" style="text-align:center">' +
+      '<h1 style="font-size:27px;font-weight:700">' + esc(biz.name) + '</h1>' +
+      (biz.city ? '<p class="muted">' + esc(biz.city) + '</p>' : '') +
+      '<p class="mt">How was your experience?</p>' +
+      '<div class="stars">' + stars + '</div>' +
+      '<div class="chips">' + chips + '</div>' +
+      '<label for="review-box" style="text-align:left">Your review — edit it in your own words</label>' +
+      '<textarea id="review-box" class="field review-box" oninput="S.reviewEdited=true">' + esc(S.review) + '</textarea>' +
+      '<button class="btn btn-ghost btn-block mt" onclick="newReview()">↻ Try a different version</button>' +
+      '<button class="btn btn-block mt" onclick="copyAndPost()">Copy &amp; post on Google</button>' +
+      '<p class="consent">By posting, you confirm this is your genuine experience. TapNexa does not collect your name or phone number for reviews. See our <a href="/privacy.html">Privacy Policy</a> and <a href="/terms.html">Terms</a>.</p>' +
+    '</div>' + footerLinks();
+}
+function setRating(n) {
+  S.rating = n; vibrate(15 + n * 5);
+  if (!S.reviewEdited) S.review = generateReview(S.custBiz, S.rating, S.tags);
+  render();
+}
+function toggleTag(t) {
+  S.tags = S.tags.includes(t) ? S.tags.filter(x => x !== t) : [...S.tags, t];
+  vibrate(V.select);
+  if (!S.reviewEdited) S.review = generateReview(S.custBiz, S.rating, S.tags);
+  render();
+}
+function newReview() {
+  S.review = generateReview(S.custBiz, S.rating, S.tags);
+  S.reviewEdited = false; vibrate(V.tap); render();
+}
+async function copyAndPost() {
+  const box = $('review-box');
+  const text = box ? box.value.trim() : S.review;
+  if (!text) { toast('Write a few words first'); vibrate(V.error); return; }
+  await copyText(text, 'Review copied — paste it on Google');
+  const url = S.custBiz && S.custBiz.googleReviewUrl;
+  if (url) setTimeout(() => window.open(url, '_blank', 'noopener'), 450);
+}
+
+/* ---------- admin ---------- */
+function assignedBusinesses() {
+  const slugs = new Set(S.cards.filter(c => c.businessSlug && !c.disabled).map(c => c.businessSlug));
+  return S.businesses.filter(b => slugs.has(b.slug || b.id));
+}
+function cardStatus(c) { return c.disabled ? 'disabled' : (c.businessSlug ? 'live' : 'free'); }
+
+function renderAdmin() {
+  if (!S.user) return renderLogin();
+  if (S.loading) return skeleton();
+  const head =
+    '<div class="glass top-tile">' +
+      '<div class="brand" id="brand-gesture"><div class="logo">N</div><div><div class="brand-name">TapNexa</div>' +
+      '<div class="small muted">' + greeting() + '</div></div></div>' +
+      '<div class="top-actions">' +
+        '<button class="icon-btn" onclick="openHistory()" aria-label="Recent activity">' + ICONS.history + '</button>' +
+        '<button class="icon-btn" onclick="startScan()" aria-label="Scan and assign">' + ICONS.scan + '</button>' +
+      '</div></div>' +
+    '<div class="glass tabs" style="padding:6px">' +
+      '<button class="tab' + (S.adminTab === 'overview' ? ' active' : '') + '" onclick="setTab(\'overview\')">Overview</button>' +
+      '<button class="tab' + (S.adminTab === 'qr' ? ' active' : '') + '" onclick="setTab(\'qr\')">QR Manager</button>' +
+    '</div>' +
+    (S.error ? '<div class="glass" style="color:#ff9a9a">' + esc(S.error) + '</div>' : '');
+  return head + (S.adminTab === 'overview' ? renderOverview() : renderQrManager()) +
+    '<div class="flex" style="justify-content:center;margin-top:4px"><button class="btn btn-ghost btn-sm" onclick="signOut()">Sign out</button></div>' +
+    footerLinks();
+}
+function setTab(t) { S.adminTab = t; vibrate(V.tap); render(); }
+
+function renderLogin() {
+  return '<div class="glass top-tile"><div class="brand"><div class="logo">N</div><div class="brand-name">TapNexa</div></div></div>' +
+    '<form class="glass tile-main" onsubmit="return login(event)">' +
+      '<h1 class="greet">Admin sign in</h1>' +
+      '<p class="muted small mt">Only the owner account can open the dashboard.</p>' +
+      '<label for="login-email">Email</label>' +
+      '<input id="login-email" class="field" type="email" autocomplete="username" enterkeyhint="next" placeholder="you@example.com" />' +
+      '<label for="login-pw">Password</label>' +
+      '<input id="login-pw" class="field" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="Your password" />' +
+      '<p class="field-error" id="login-error"></p>' +
+      '<button class="btn btn-block mt" type="submit" id="login-btn">Sign in</button>' +
+      '<button class="btn btn-ghost btn-block mt" type="button" onclick="backToCustomer()">Back to customer page</button>' +
+    '</form>' + footerLinks();
+}
+function backToCustomer() { S.view = 'customer'; render(); }
+async function login(e) {
+  e.preventDefault();
+  const email = $('login-email').value.trim(), pw = $('login-pw').value;
+  const err = $('login-error');
+  const fail = msg => { err.textContent = msg; err.classList.add('show'); $('login-pw').classList.add('shake'); vibrate(V.error); };
+  if (!email || !pw) { fail('Enter your email and password.'); return false; }
+  if (email.toLowerCase() !== OWNER_EMAIL.toLowerCase()) { fail('This dashboard is only for the owner account.'); return false; }
+  $('login-btn').disabled = true; $('login-btn').textContent = 'Signing in…';
   try {
     const cred = await auth.signInWithEmailAndPassword(email, pw);
-    state.ownerUser = cred.user;
-    state.dbError = '';
-    await refreshOwnerData();
-    showToast('Welcome back!');
-  } catch (err) {
-    const code = (err && err.code) || '';
-    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      state.ownerAuthError = 'Incorrect email or password. Please try again.';
-    } else if (code === 'auth/too-many-requests') {
-      state.ownerAuthError = 'Too many failed attempts. Please wait a minute and try again.';
-    } else {
-      state.ownerAuthError = (err && err.message) ? err.message : 'Sign-in failed.';
-    }
-    showToast('Sign-in failed');
-  } finally {
-    setLoading(false);
+    S.user = cred.user;
+    await refreshAdmin();
+    vibrate(V.success); toast('Welcome back');
     render();
+  } catch (ex) {
+    $('login-btn').disabled = false; $('login-btn').textContent = 'Sign in';
+    const code = ex && ex.code || '';
+    fail(code.includes('too-many') ? 'Too many attempts. Wait a minute and try again.'
+      : 'Incorrect email or password. Please try again.');
   }
+  return false;
+}
+async function signOut() {
+  try { await auth.signOut(); } catch (e) {}
+  S.user = null; S.businesses = []; S.cards = []; S.batches = []; S.activity = [];
+  S.view = 'customer'; toast('Signed out'); render();
 }
 
-async function logoutOwner() {
-  try {
-    if (auth) await auth.signOut();
-  } catch (e) {}
-  state.ownerUser = null;
-  state.businesses = [];
-  state.cards = [];
-  state.ownerAuthError = '';
-  render();
-  showToast('Signed out');
+function renderOverview() {
+  const live = S.cards.filter(c => cardStatus(c) === 'live').length;
+  const free = S.cards.filter(c => cardStatus(c) === 'free').length;
+  const off = S.cards.filter(c => cardStatus(c) === 'disabled').length;
+  const scans = S.cards.reduce((a, c) => a + (Number(c.scans) || 0), 0);
+  const assigned = assignedBusinesses();
+  const total = Math.max(1, S.cards.length);
+  const scansByBiz = {};
+  S.cards.forEach(c => { if (c.businessSlug) scansByBiz[c.businessSlug] = (scansByBiz[c.businessSlug] || 0) + (Number(c.scans) || 0); });
+  const top = assigned.map(b => ({ b, n: scansByBiz[b.slug || b.id] || 0 })).sort((a, b) => b.n - a.n).slice(0, 5);
+
+  let html = '<div class="stats">' +
+    stat(assigned.length, 'Live businesses') + stat(live, 'Live cards') +
+    stat(free, 'Free cards') + stat(scans, 'Total scans') + '</div>';
+
+  html += '<div class="glass"><h2 class="section">Card &amp; batch health</h2>' +
+    '<p class="section-sub">' + S.cards.length + ' cards in ' + S.batches.length + ' batch' + (S.batches.length === 1 ? '' : 'es') + '</p>' +
+    '<div class="health-bar">' +
+      '<i style="width:' + (live / total * 100) + '%;background:var(--ok)"></i>' +
+      '<i style="width:' + (free / total * 100) + '%;background:var(--amber)"></i>' +
+      '<i style="width:' + (off / total * 100) + '%;background:var(--danger)"></i></div>' +
+    '<div class="legend"><span><span class="dot" style="background:var(--ok)"></span>Live ' + live + '</span>' +
+    '<span><span class="dot" style="background:var(--amber)"></span>Free ' + free + '</span>' +
+    '<span><span class="dot" style="background:var(--danger)"></span>Disabled ' + off + '</span></div></div>';
+
+  html += '<div class="glass"><h2 class="section">Top businesses</h2><p class="section-sub">By card scans</p>' +
+    (top.length ? top.map(({ b, n }) =>
+      '<div class="row"><div class="grow"><div class="title">' + esc(b.name) + '</div>' +
+      '<div class="sub">' + esc(b.city || '') + '</div></div><span class="pill pill-live">' + n + ' scans</span></div>').join('')
+      : '<div class="empty"><div class="display">No live businesses yet</div><p>Assign a card in QR Manager and it will appear here.</p></div>') +
+    '</div>';
+
+  html += '<div class="glass"><h2 class="section">Assigned businesses</h2><p class="section-sub">Only businesses with a live card are shown here.</p>' +
+    (assigned.length ? assigned.map(b => {
+      const slug = b.slug || b.id;
+      const n = S.cards.filter(c => c.businessSlug === slug && !c.disabled).length;
+      return '<div class="row"><div class="grow"><div class="title">' + esc(b.name) + '</div>' +
+        '<div class="sub">' + esc(b.city || '') + ' · ' + n + ' card' + (n === 1 ? '' : 's') + '</div></div>' +
+        '<button class="btn btn-ghost btn-sm" onclick="editBusiness(\'' + esc(slug) + '\')">Edit</button></div>';
+    }).join('')
+      : '<div class="empty"><div class="display">Nothing assigned yet</div><p>Add a business and assign a printed card to go live.</p></div>') +
+    '</div>';
+  return html;
+}
+function stat(num, lbl) {
+  return '<div class="glass stat" style="margin:0"><div class="num">' + num + '</div><div class="lbl">' + lbl + '</div></div>';
 }
 
-// =========================================================================
-// OWNER CRUD: BUSINESSES
-// =========================================================================
-function openBusinessModal(editSlug = '') {
-  const biz = editSlug ? state.businesses.find(b => (b.slug || b.id) === editSlug) : null;
-  const tagsStr = biz && Array.isArray(biz.tags) ? biz.tags.join(', ') : DEFAULT_TAGS.join(', ');
-  openModal(`
-    <div class="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl animate-fade-up">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold">${biz ? 'Edit Business' : 'Add Business'}</h3>
-        <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">✕</button>
-      </div>
-      <form onsubmit="saveBusiness(event, '${escapeHtml(editSlug)}')" class="space-y-3.5 text-sm">
-        <div>
-          <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Business Name *</label>
-          <input id="biz-name" required value="${escapeHtml(biz ? biz.name : '')}" placeholder="e.g.Brew & Bite Cafe"
-            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">URL Slug ${biz ? '(locked)' : '(auto if blank)'}</label>
-            <input id="biz-slug" ${biz ? 'readonly' : ''} value="${escapeHtml(biz ? (biz.slug || biz.id) : '')}" placeholder="brew-and-bite"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 ${biz ? 'opacity-60' : ''} focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">City / Area</label>
-            <input id="biz-city" value="${escapeHtml(biz ? biz.city : '')}" placeholder="e.g. Gurugram"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Google Review Link *</label>
-          <input id="biz-google" type="url" required value="${escapeHtml(biz ? biz.googleReviewUrl : '')}" placeholder="https://g.page/r/..."
-            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Instagram URL</label>
-            <input id="biz-ig" value="${escapeHtml(biz ? biz.instagramUrl : '')}" placeholder="https://instagram.com/..."
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">WhatsApp Number</label>
-            <input id="biz-wa" value="${escapeHtml(biz ? biz.whatsappNumber : '')}" placeholder="919876543210"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Website URL</label>
-            <input id="biz-web" value="${escapeHtml(biz ? biz.websiteUrl : '')}" placeholder="https://..."
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Client Portal Passcode</label>
-            <input id="biz-pass" value="${escapeHtml(biz ? biz.portalPasscode : '')}" placeholder="Optional PIN"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Review Highlight Tags (comma separated)</label>
-          <input id="biz-tags" value="${escapeHtml(tagsStr)}"
-            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </div>
-        <div class="flex justify-end gap-2 pt-3">
-          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium">Cancel</button>
-          <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-sm">${biz ? 'Save Changes' : 'Create Business'}</button>
-        </div>
-      </form>
-    </div>
-  `);
+function openHistory() {
+  vibrate(V.tap);
+  openModal('<div class="modal"><div class="flex"><h2 class="section" style="margin:0">Recent activity</h2><span class="spacer"></span>' +
+    '<button class="btn btn-ghost btn-sm" onclick="closeModal()">Close</button></div><div class="mt">' +
+    (S.activity.length
+      ? S.activity.map(a => '<div class="row"><div class="grow"><div class="title" style="font-size:14.5px">' + esc(a.text) + '</div>' +
+          '<div class="sub">' + fmtTime(a.at) + '</div></div></div>').join('')
+      : '<div class="empty"><div class="display">No activity yet</div><p>Assignments, batches and changes will show here.</p></div>') +
+    '</div></div>');
 }
 
-async function saveBusiness(e, editSlug) {
+/* ---------- QR Manager ---------- */
+function renderQrManager() {
+  return renderAddBusiness() + renderScanTile() + renderBatches() + renderAllCards();
+}
+
+function bizFormValues() {
+  const b = S.editingSlug ? bizBySlug(S.editingSlug) : null;
+  return b || {};
+}
+function renderAddBusiness() {
+  const b = bizFormValues();
+  const open = S.addBizOpen;
+  return '<div class="glass"><button class="expand-head' + (open ? ' open' : '') + '" onclick="toggleAddBiz()">' +
+    '<span><span class="section display" style="font-size:21px;font-weight:700">' + (S.editingSlug ? 'Edit business' : 'Add business') + '</span>' +
+    '<div class="small muted">Details, social links and Google review link</div></span><span class="chev">▾</span></button>' +
+    '<div class="expand-body' + (open ? ' open' : '') + '"><form onsubmit="return saveBusiness(event)">' +
+      '<div class="grid2"><div><label for="biz-name">Business name *</label>' +
+      '<input id="biz-name" class="field" value="' + esc(b.name || '') + '" placeholder="e.g. Hungry Holic" autocomplete="off" /></div>' +
+      '<div><label for="biz-city">City / area</label>' +
+      '<input id="biz-city" class="field" value="' + esc(b.city || '') + '" placeholder="e.g. Ambala City" autocomplete="off" /></div></div>' +
+      '<label for="biz-maps">Google Maps link</label>' +
+      '<input id="biz-maps" class="field" value="' + esc(b.googleMapsUrl || '') + '" placeholder="Paste the Google Maps link" autocomplete="off" oninput="previewReviewLink()" />' +
+      '<div id="review-link-preview" class="mt"></div>' +
+      '<div class="grid2"><div><label for="biz-ig">Instagram link</label>' +
+      '<input id="biz-ig" class="field" value="' + esc(b.instagramUrl || '') + '" placeholder="https://instagram.com/…" autocomplete="off" /></div>' +
+      '<div><label for="biz-wa">WhatsApp number</label>' +
+      '<input id="biz-wa" class="field" value="' + esc(b.whatsappNumber || '') + '" placeholder="91…" inputmode="tel" autocomplete="off" /></div></div>' +
+      '<label for="biz-web">Website link</label>' +
+      '<input id="biz-web" class="field" value="' + esc(b.websiteUrl || '') + '" placeholder="https://…" autocomplete="off" />' +
+      '<label for="biz-tags">Review highlight tags (comma separated)</label>' +
+      '<input id="biz-tags" class="field" value="' + esc(Array.isArray(b.tags) && b.tags.length ? b.tags.join(', ') : DEFAULT_TAGS.join(', ')) + '" autocomplete="off" />' +
+      '<p class="field-error" id="biz-error"></p>' +
+      '<div class="flex mt"><button class="btn" type="submit" id="biz-save">' + (S.editingSlug ? 'Save changes' : 'Add business') + '</button>' +
+      (S.editingSlug ? '<button class="btn btn-ghost" type="button" onclick="cancelEditBiz()">Cancel</button>' : '') +
+      (S.editingSlug ? '<span class="spacer"></span><button class="btn btn-danger-ghost btn-sm" type="button" onclick="deleteBusiness()">Delete</button>' : '') +
+      '</div></form></div></div>';
+}
+function toggleAddBiz() { S.addBizOpen = !S.addBizOpen; vibrate(V.tap); render(); if (S.addBizOpen) previewReviewLink(); }
+function editBusiness(slug) {
+  S.editingSlug = slug; S.addBizOpen = true; S.adminTab = 'qr'; render();
+  setTimeout(() => { previewReviewLink(); window.scrollTo({ top: 0, behavior: 'smooth' }); }, 30);
+}
+function cancelEditBiz() { S.editingSlug = ''; S.addBizOpen = false; render(); }
+
+function previewReviewLink() {
+  const box = $('review-link-preview');
+  if (!box) return;
+  const maps = $('biz-maps').value.trim();
+  if (!maps) { box.innerHTML = ''; return; }
+  const { url, note } = mapsToReviewLink(maps, $('biz-name').value.trim(), $('biz-city').value.trim());
+  if (!url) { box.innerHTML = '<p class="small" style="color:#ff9a9a">' + esc(note) + '</p>'; return; }
+  box.innerHTML = '<div class="row" style="margin:0"><div class="grow"><div class="title small">Generated review link</div>' +
+    '<div class="sub" style="overflow-wrap:anywhere">' + esc(url) + '</div>' +
+    '<div class="sub">' + esc(note) + '</div></div>' +
+    '<button type="button" class="btn btn-ghost btn-sm" onclick="copyText(\'' + esc(url) + '\',\'Review link copied\')">Copy</button>' +
+    '<a class="btn btn-ghost btn-sm" href="' + esc(url) + '" target="_blank" rel="noopener">Test</a></div>';
+}
+
+async function saveBusiness(e) {
   e.preventDefault();
-  const name = document.getElementById('biz-name').value.trim();
-  const rawSlug = document.getElementById('biz-slug').value.trim();
-  const slug = editSlug || slugify(rawSlug || name);
-  if (!slug) {
-    showToast('Enter a valid business name or slug');
-    return;
-  }
-  const tags = document.getElementById('biz-tags').value
-    .split(',')
-    .map(t => t.trim())
-    .filter(Boolean);
-
+  const name = $('biz-name').value.trim();
+  const err = $('biz-error');
+  const fail = m => { err.textContent = m; err.classList.add('show'); vibrate(V.error); };
+  if (!name) { fail('Enter the business name.'); $('biz-name').classList.add('shake'); return false; }
+  const maps = $('biz-maps').value.trim();
+  const city = $('biz-city').value.trim();
+  const { url: reviewUrl } = mapsToReviewLink(maps, name, city);
+  const slug = S.editingSlug || slugify(name);
+  if (!slug) { fail('Enter a valid business name.'); return false; }
+  if (!S.editingSlug && bizBySlug(slug)) { fail('A business with this name already exists. Edit it from Overview.'); return false; }
+  const tags = $('biz-tags').value.split(',').map(t => t.trim()).filter(Boolean);
   const data = {
-    name,
-    slug,
-    city: document.getElementById('biz-city').value.trim(),
-    googleReviewUrl: document.getElementById('biz-google').value.trim(),
-    instagramUrl: document.getElementById('biz-ig').value.trim(),
-    whatsappNumber: document.getElementById('biz-wa').value.trim().replace(/[^0-9]/g, ''),
-    websiteUrl: document.getElementById('biz-web').value.trim(),
-    portalPasscode: document.getElementById('biz-pass').value.trim(),
+    name, slug, city,
+    googleMapsUrl: maps,
+    googleReviewUrl: reviewUrl || (bizFormValues().googleReviewUrl || ''),
+    instagramUrl: $('biz-ig').value.trim(),
+    whatsappNumber: $('biz-wa').value.replace(/[^0-9]/g, ''),
+    websiteUrl: $('biz-web').value.trim(),
     tags: tags.length ? tags : DEFAULT_TAGS,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso(),
   };
-  if (!editSlug) data.createdAt = data.updatedAt;
-
+  if (!S.editingSlug) data.createdAt = data.updatedAt;
+  $('biz-save').disabled = true;
   try {
     await db.collection('businesses').doc(slug).set(data, { merge: true });
-    closeModal();
-    await refreshOwnerData();
-    state.selectedPreviewSlug = slug;
+    await logActivity((S.editingSlug ? 'Updated business ' : 'Added business ') + name);
+    await refreshAdmin();
+    S.editingSlug = ''; S.addBizOpen = false;
+    vibrate(V.success); toast('Business saved');
     render();
-    showToast(editSlug ? 'Business updated' : 'Business created');
-  } catch (err) {
-    state.dbError = formatFirestoreError(err);
-    showToast('Save failed');
-    render();
+  } catch (ex) {
+    $('biz-save').disabled = false;
+    fail('Save failed. Check your connection and try again.');
   }
+  return false;
 }
-
-async function deleteBusiness(slug) {
-  if (!confirm(`Delete business "${slug}"? Assigned cards will become unassigned.`)) return;
+async function deleteBusiness() {
+  const slug = S.editingSlug;
+  const b = bizBySlug(slug);
+  if (!confirm('Delete ' + (b ? b.name : slug) + '? Its cards will become free.')) return;
   try {
-    await db.collection('businesses').doc(slug).delete();
-    await refreshOwnerData();
-    if (state.selectedPreviewSlug === slug) {
-      state.selectedPreviewSlug = state.businesses[0] ? state.businesses[0].slug : '';
-    }
+    const batch = db.batch();
+    S.cards.filter(c => c.businessSlug === slug).forEach(c =>
+      batch.set(db.collection('cards').doc(c.id), { businessSlug: '', updatedAt: nowIso() }, { merge: true }));
+    batch.delete(db.collection('businesses').doc(slug));
+    await batch.commit();
+    await logActivity('Deleted business ' + (b ? b.name : slug));
+    await refreshAdmin();
+    S.editingSlug = ''; S.addBizOpen = false;
+    vibrate(V.remove); toast('Business deleted');
     render();
-    showToast('Business deleted');
-  } catch (err) {
-    state.dbError = formatFirestoreError(err);
-    render();
-  }
+  } catch (e) { toast('Delete failed'); vibrate(V.error); }
 }
 
-// =========================================================================
-// OWNER CRUD: DYNAMIC QR / NFC CARDS
-// =========================================================================
-function openCardModal() {
-  const bizOptions = state.businesses
-    .map(b => `<option value="${escapeHtml(b.slug || b.id)}">${escapeHtml(b.name)}</option>`)
-    .join('');
-  openModal(`
-    <div class="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl animate-fade-up">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold">New Dynamic QR / NFC Card</h3>
-        <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">✕</button>
-      </div>
-      <form onsubmit="saveNewCard(event)" class="space-y-3.5 text-sm">
-        <div>
-          <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Card ID *</label>
-          <input id="card-id" required placeholder="e.g. TNX-001"
-            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </div>
-        <div>
-          <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Assign to Business (optional)</label>
-          <select id="card-biz" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-            <option value="">— Unassigned —</option>
-            ${bizOptions}
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-medium mb-1 text-slate-500 dark:text-slate-400">Label / Table Note</label>
-          <input id="card-label" placeholder="e.g. Front Counter Standee"
-            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </div>
-        <div class="flex justify-end gap-2 pt-2">
-          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium">Cancel</button>
-          <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Create Card</button>
-        </div>
-      </form>
-    </div>
-  `);
+function renderScanTile() {
+  return '<div class="glass"><h2 class="section">Scan &amp; Assign</h2>' +
+    '<p class="section-sub">Scan a printed card and assign it to a business in seconds.</p>' +
+    '<button class="btn btn-block" onclick="startScan()">Scan with camera</button>' +
+    '<label for="manual-code">Or enter the card code</label>' +
+    '<div class="flex"><input id="manual-code" class="field" style="flex:1" placeholder="e.g. TNX-0001" autocomplete="off" enterkeyhint="go" />' +
+    '<button class="btn btn-ghost" onclick="manualAssign()">Find</button></div>' +
+    '<div id="scan-result" class="mt">' + (S.scanResult ? scanResultHtml(S.scanResult) : '') + '</div></div>';
 }
-
-async function saveNewCard(e) {
-  e.preventDefault();
-  const cardId = document.getElementById('card-id').value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-  const businessSlug = document.getElementById('card-biz').value.trim();
-  const label = document.getElementById('card-label').value.trim();
-  if (!cardId) {
-    showToast('Enter a valid Card ID');
-    return;
-  }
-  const now = new Date().toISOString();
+function extractCode(text) {
+  const t = String(text || '').trim();
+  const m = t.match(/[?&]c=([A-Za-z0-9_-]+)/) || t.match(/\b(TNX[-_]?\d+)\b/i) || t.match(/^([A-Za-z0-9_-]{3,})$/);
+  return m ? m[1].toUpperCase().replace('_', '-') : '';
+}
+function manualAssign() {
+  const code = extractCode($('manual-code').value);
+  if (!code) { toast('Enter a valid card code'); vibrate(V.error); return; }
+  showScanResult(code);
+}
+function showScanResult(code) {
+  S.adminTab = 'qr';
+  const card = S.cards.find(c => (c.cardId || c.id) === code);
+  S.scanResult = card ? { code } : { code, missing: true };
+  render();
+  setTimeout(() => { const el = $('scan-result'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 40);
+}
+function scanResultHtml(r) {
+  if (r.missing) return '<div class="row" style="margin:0"><div class="grow"><div class="title code">' + esc(r.code) + '</div>' +
+    '<div class="sub">This code is not in your cards yet. Generate a batch first.</div></div></div>';
+  const card = S.cards.find(c => (c.cardId || c.id) === r.code);
+  if (!card) return '';
+  const biz = card.businessSlug ? bizBySlug(card.businessSlug) : null;
+  return '<div class="row" style="margin:0"><div class="grow"><div class="title code">' + esc(r.code) + '</div>' +
+    '<div class="sub">' + (card.disabled ? 'Disabled' : biz ? 'Live for ' + esc(biz.name) : 'Free — assign it now') + '</div></div>' +
+    (biz && !card.disabled
+      ? '<span class="pill pill-live">Locked</span>'
+      : bizOptionsSelect(card)) + '</div>';
+}
+function bizOptionsSelect(card) {
+  const code = card.cardId || card.id;
+  return '<select class="field" style="width:auto;max-width:190px" onchange="assignCard(\'' + esc(code) + '\', this.value)">' +
+    '<option value="">Assign to…</option>' +
+    S.businesses.map(b => '<option value="' + esc(b.slug || b.id) + '">' + esc(b.name) + '</option>').join('') +
+    '</select>';
+}
+async function assignCard(code, slug) {
+  if (!slug) return;
+  const card = S.cards.find(c => (c.cardId || c.id) === code);
+  const prev = card ? card.businessSlug || '' : '';
   try {
-    await db.collection('cards').doc(cardId).set({
-      cardId,
-      businessSlug,
-      label,
-      createdAt: now,
-      updatedAt: now,
+    await db.collection('cards').doc(code).set(
+      { businessSlug: slug, disabled: false, updatedAt: nowIso() }, { merge: true });
+    const b = bizBySlug(slug);
+    await logActivity('Assigned ' + code + ' to ' + (b ? b.name : slug));
+    await refreshAdmin();
+    vibrate(V.success);
+    toast(code + ' assigned to ' + (b ? b.name : slug), 'Undo', async () => {
+      await db.collection('cards').doc(code).set({ businessSlug: prev, updatedAt: nowIso() }, { merge: true });
+      await refreshAdmin(); render();
     });
-    closeModal();
-    await refreshOwnerData();
     render();
-    showToast(`Card ${cardId} created`);
-  } catch (err) {
-    state.dbError = formatFirestoreError(err);
-    render();
-  }
+  } catch (e) { toast('Assign failed'); vibrate(V.error); render(); }
 }
-
-async function assignCard(cardId, businessSlug) {
+async function unassignCard(code) {
+  const card = S.cards.find(c => (c.cardId || c.id) === code);
+  const prev = card ? card.businessSlug || '' : '';
+  if (!confirm('Unassign ' + code + '? The card will stop showing the business until reassigned.')) return;
   try {
-    await db.collection('cards').doc(cardId).set({
-      businessSlug: businessSlug || '',
-      updatedAt: new Date().toISOString(),
-    }, { merge: true });
-    await refreshOwnerData();
+    await db.collection('cards').doc(code).set({ businessSlug: '', updatedAt: nowIso() }, { merge: true });
+    await logActivity('Unassigned ' + code);
+    await refreshAdmin();
+    vibrate(V.remove);
+    toast(code + ' unassigned', 'Undo', async () => {
+      await db.collection('cards').doc(code).set({ businessSlug: prev, updatedAt: nowIso() }, { merge: true });
+      await refreshAdmin(); render();
+    });
     render();
-    showToast(businessSlug ? `${cardId} assigned` : `${cardId} unassigned`);
-  } catch (err) {
-    state.dbError = formatFirestoreError(err);
-    render();
-  }
+  } catch (e) { toast('Unassign failed'); vibrate(V.error); }
 }
 
-async function deleteCard(cardId) {
-  if (!confirm(`Delete card ${cardId}?`)) return;
+/* ---------- batches ---------- */
+function nextBatchId() {
+  const year = new Date().getFullYear();
+  let n = S.batches.length + 1;
+  let id;
+  do { id = 'BATCH-' + year + '-' + String(n).padStart(3, '0'); n++; }
+  while (S.batches.some(b => b.id === id));
+  return id;
+}
+function renderBatches() {
+  const sizes = [10, 15, 20].map(n =>
+    '<button class="size-chip' + (S.batchSize === n ? ' on' : '') + '" onclick="S.batchSize=' + n + ';vibrate(V.tap);render()">' + n + '</button>').join('');
+  const list = S.batches.length ? [...S.batches].reverse().map(b => {
+    const cards = S.cards.filter(c => c.batchId === b.id);
+    const live = cards.filter(c => cardStatus(c) === 'live').length;
+    const free = cards.filter(c => cardStatus(c) === 'free').length;
+    const scans = cards.reduce((a, c) => a + (Number(c.scans) || 0), 0);
+    return '<div class="row"><div class="grow"><div class="title code">' + esc(b.id) + '</div>' +
+      '<div class="sub">' + cards.length + ' cards · ' + live + ' live · ' + free + ' free · ' + scans + ' scans</div></div>' +
+      '<button class="btn btn-ghost btn-sm" onclick="downloadSheet(\'' + esc(b.id) + '\')">Download sheet</button></div>';
+  }).join('') : '<div class="empty"><div class="display">No batches yet</div><p>Generate your first batch, print the cards, assign them later.</p></div>';
+  return '<div class="glass"><h2 class="section">Batches</h2>' +
+    '<p class="section-sub">Print first, assign later. Next batch: <span class="code">' + nextBatchId() + '</span></p>' +
+    '<div class="size-chips">' + sizes + '</div>' +
+    '<button class="btn btn-block" id="gen-btn" onclick="generateBatch()">Generate batch of ' + S.batchSize + '</button>' +
+    '<div class="mt">' + list + '</div></div>';
+}
+async function generateBatch() {
+  const size = S.batchSize;
+  const batchId = nextBatchId();
+  const existing = new Set(S.cards.map(c => (c.cardId || c.id).toUpperCase()));
+  let maxNum = 0;
+  existing.forEach(code => { const m = code.match(/(\d+)$/); if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10)); });
+  const codes = [];
+  let n = maxNum;
+  while (codes.length < size) {
+    n++;
+    const code = 'TNX-' + String(n).padStart(4, '0');
+    if (!existing.has(code)) codes.push(code);
+  }
+  const btn = $('gen-btn'); if (btn) { btn.disabled = true; btn.textContent = 'Generating…'; }
   try {
-    await db.collection('cards').doc(cardId).delete();
-    await refreshOwnerData();
+    const batch = db.batch();
+    codes.forEach(code => batch.set(db.collection('cards').doc(code), {
+      cardId: code, businessSlug: '', batchId, disabled: false, scans: 0,
+      createdAt: nowIso(), updatedAt: nowIso(),
+    }));
+    await batch.commit();
+    S.batches = [...S.batches, { id: batchId, size, codes, createdAt: nowIso() }];
+    await saveBatches();
+    await logActivity('Generated ' + batchId + ' (' + size + ' cards)');
+    await refreshAdmin();
+    vibrate(V.success);
+    toast(batchId + ' ready — download the sheet to print');
     render();
-    showToast(`Card ${cardId} deleted`);
-  } catch (err) {
-    state.dbError = formatFirestoreError(err);
+  } catch (e) {
+    toast('Generate failed. Check your connection.');
+    vibrate(V.error); render();
+  }
+}
+
+/* ---------- QR drawing (classic black on white) ---------- */
+function drawQr(canvas, text, px) {
+  const qr = qrcode(0, 'H');
+  qr.addData(text);
+  qr.make();
+  const count = qr.getModuleCount();
+  const quiet = 4;
+  const total = count + quiet * 2;
+  const scale = Math.max(1, Math.floor(px / total));
+  const size = total * scale;
+  canvas.width = size; canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#000000';
+  for (let r = 0; r < count; r++)
+    for (let c = 0; c < count; c++)
+      if (qr.isDark(r, c)) ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+  return canvas;
+}
+function downloadCanvas(canvas, filename) {
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = filename;
+  a.click();
+}
+function downloadQr(code) {
+  const canvas = document.createElement('canvas');
+  drawQr(canvas, cardUrl(code), 900);
+  downloadCanvas(canvas, code + '-qr.png');
+  toast(code + ' QR downloaded');
+}
+function downloadSheet(batchId) {
+  const cards = S.cards.filter(c => c.batchId === batchId);
+  if (!cards.length) { toast('No cards in this batch'); return; }
+  const cols = 4, cell = 420, labelH = 64;
+  const rows = Math.ceil(cards.length / cols);
+  const canvas = document.createElement('canvas');
+  canvas.width = cols * cell; canvas.height = rows * (cell + labelH);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  cards.forEach((card, i) => {
+    const code = card.cardId || card.id;
+    const x = (i % cols) * cell, y = Math.floor(i / cols) * (cell + labelH);
+    const qrCanvas = document.createElement('canvas');
+    drawQr(qrCanvas, cardUrl(code), cell - 40);
+    ctx.drawImage(qrCanvas, x + 20, y + 10);
+    ctx.fillStyle = '#000000';
+    ctx.font = 'bold 34px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(code, x + cell / 2, y + cell + 40);
+  });
+  downloadCanvas(canvas, batchId + '-sheet.png');
+  toast('Sheet downloaded — print it your way');
+}
+
+/* ---------- all cards ---------- */
+let searchTimer = null;
+function onCardSearch(v) {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { S.cardSearch = v.trim().toLowerCase(); renderCardsOnly(); }, 180);
+}
+function renderCardsOnly() {
+  const el = $('cards-list');
+  if (el) el.innerHTML = cardsListHtml();
+  bindHoldButtons(); drawCardQrs();
+}
+function filteredCards() {
+  return S.cards.filter(c => {
+    if (S.cardFilter !== 'all' && cardStatus(c) !== S.cardFilter) return false;
+    if (!S.cardSearch) return true;
+    const biz = c.businessSlug ? bizBySlug(c.businessSlug) : null;
+    const hay = ((c.cardId || c.id) + ' ' + (c.batchId || '') + ' ' + (biz ? biz.name : '')).toLowerCase();
+    return hay.includes(S.cardSearch);
+  });
+}
+function renderAllCards() {
+  const filters = [['all', 'All'], ['live', 'Live'], ['free', 'Free'], ['disabled', 'Disabled']].map(([v, l]) =>
+    '<button class="chip' + (S.cardFilter === v ? ' on' : '') + '" onclick="S.cardFilter=\'' + v + '\';vibrate(V.tap);render()">' + l + '</button>').join('');
+  return '<div class="glass"><h2 class="section">All Cards</h2>' +
+    '<p class="section-sub">Classic black-and-white QRs. Assigned cards stay locked to their business.</p>' +
+    '<input class="field" placeholder="Search code, batch or business…" value="' + esc(S.cardSearch) + '" oninput="onCardSearch(this.value)" autocomplete="off" />' +
+    '<div class="chips" style="justify-content:flex-start;margin:12px 0">' + filters + '</div>' +
+    '<div id="cards-list">' + cardsListHtml() + '</div></div>';
+}
+function cardsListHtml() {
+  const cards = filteredCards();
+  if (!S.cards.length) return '<div class="empty"><div class="display">No cards yet</div><p>Generate a batch above to create your first cards.</p></div>';
+  if (!cards.length) return '<div class="empty"><div class="display">Nothing matches</div><p>Try a different search or filter.</p></div>';
+  return '<div class="card-grid">' + cards.map(cardHtml).join('') + '</div>';
+}
+function cardHtml(card) {
+  const code = card.cardId || card.id;
+  const status = cardStatus(card);
+  const biz = card.businessSlug ? bizBySlug(card.businessSlug) : null;
+  const pill = status === 'live' ? '<span class="pill pill-live">Live</span>'
+    : status === 'free' ? '<span class="pill pill-free">Free</span>'
+    : '<span class="pill pill-off">Disabled</span>';
+  let assignHtml;
+  if (status === 'live') {
+    assignHtml = '<div class="flex"><span class="small">🔒 ' + esc(biz ? biz.name : card.businessSlug) + '</span><span class="spacer"></span>' +
+      '<button class="btn btn-ghost btn-sm" onclick="unassignCard(\'' + esc(code) + '\')">Unassign</button></div>';
+  } else if (status === 'free') {
+    assignHtml = bizOptionsSelect(card);
+  } else {
+    assignHtml = '<span class="small muted">Enable this card to assign it.</span>';
+  }
+  const holdBtn = status === 'disabled'
+    ? '<button class="btn btn-ghost btn-sm" onclick="setDisabled(\'' + esc(code) + '\', false)">Enable</button>'
+    : '<button class="btn btn-danger-ghost btn-sm hold-btn" data-hold="' + esc(code) + '"><span class="hold-fill"></span>Hold to disable</button>';
+  return '<div class="qr-card">' +
+    '<div class="flex"><span class="code">' + esc(code) + '</span>' + pill + '<span class="spacer"></span>' +
+    '<span class="small muted">' + (Number(card.scans) || 0) + ' scans</span></div>' +
+    '<div class="small muted">' + esc(card.batchId || 'No batch') + '</div>' +
+    '<div class="qr-box mt"><canvas data-qr="' + esc(code) + '" width="112" height="112"></canvas></div>' +
+    '<div class="link-line">' + esc(cardUrl(code)) + '</div>' +
+    '<div class="flex mb">' +
+      '<button class="btn btn-ghost btn-sm" onclick="copyText(\'' + esc(cardUrl(code)) + '\',\'Card link copied\')">Copy link</button>' +
+      '<button class="btn btn-ghost btn-sm" onclick="downloadQr(\'' + esc(code) + '\')">Download QR</button>' +
+      '<button class="btn btn-ghost btn-sm" onclick="writeNfc(\'' + esc(code) + '\')">Write to NFC tag</button>' +
+    '</div>' + assignHtml +
+    '<div class="flex mt">' + holdBtn + '</div></div>';
+}
+function drawCardQrs() {
+  document.querySelectorAll('canvas[data-qr]').forEach(cv => {
+    try { drawQr(cv, cardUrl(cv.getAttribute('data-qr')), 336); } catch (e) {}
+  });
+}
+async function setDisabled(code, disabled) {
+  try {
+    await db.collection('cards').doc(code).set({ disabled, updatedAt: nowIso() }, { merge: true });
+    await logActivity((disabled ? 'Disabled ' : 'Enabled ') + code);
+    await refreshAdmin();
+    vibrate(disabled ? V.remove : V.success);
+    toast(code + (disabled ? ' disabled' : ' enabled'), 'Undo', async () => {
+      await db.collection('cards').doc(code).set({ disabled: !disabled, updatedAt: nowIso() }, { merge: true });
+      await refreshAdmin(); render();
+    });
     render();
-  }
+  } catch (e) { toast('Update failed'); vibrate(V.error); }
 }
-
-function openQrModal(title, url) {
-  openModal(`
-    <div class="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl text-center animate-fade-up">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="text-base font-bold truncate">${escapeHtml(title)}</h3>
-        <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">✕</button>
-      </div>
-      <div class="inline-block p-3 rounded-2xl bg-white shadow-inner border border-slate-200 my-2">
-        <img src="${qrImgUrl(url, 260)}" alt="QR Code" class="w-52 h-52 object-contain" />
-      </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400 break-all mt-2 mb-4">${escapeHtml(url)}</p>
-      <div class="flex gap-2 justify-center">
-        <button onclick="copyText('${escapeHtml(url)}', 'Link copied')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold">Copy Link</button>
-        <a href="${qrImgUrl(url, 600)}" target="_blank" rel="noopener" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Open HD QR</a>
-      </div>
-    </div>
-  `);
-}
-
-// =========================================================================
-// CUSTOMER VIEW INTERACTIONS
-// =========================================================================
-function setCustomerRating(n) {
-  state.selectedRating = n;
-  state.generatedReview = generateCustomerReviewText(state.customerBusiness, state.selectedRating, state.selectedTags);
-  render();
-}
-
-function toggleCustomerTag(tag) {
-  if (state.selectedTags.includes(tag)) {
-    state.selectedTags = state.selectedTags.filter(t => t !== tag);
-  } else {
-    state.selectedTags = [...state.selectedTags, tag];
-  }
-  state.generatedReview = generateCustomerReviewText(state.customerBusiness, state.selectedRating, state.selectedTags);
-  render();
-}
-
-function regenerateReview() {
-  state.generatedReview = generateCustomerReviewText(state.customerBusiness, state.selectedRating, state.selectedTags);
-  render();
-  showToast('Fresh review generated');
-}
-
-async function copyAndGoToGoogle() {
-  const box = document.getElementById('review-text-box');
-  const text = box ? box.value : state.generatedReview;
-  await copyText(text, 'Review copied! Paste it on Google');
-  const biz = state.customerBusiness;
-  if (biz && biz.googleReviewUrl) {
-    setTimeout(() => {
-      window.open(biz.googleReviewUrl, '_blank', 'noopener');
-    }, 450);
-  }
-}
-
-// =========================================================================
-// PORTAL VIEW INTERACTIONS
-// =========================================================================
-function handlePortalLogin(e) {
-  e.preventDefault();
-  const input = (document.getElementById('portal-pass-input').value || '').trim();
-  const biz = state.portalBusiness;
-  if (biz && input === biz.portalPasscode) {
-    sessionStorage.setItem(PORTAL_SESSION_PREFIX + routePortalSlug, '1');
-    state.portalAuthed = true;
-    render();
-  } else {
-    showToast('Incorrect passcode');
-  }
-}
-
-function handleGenerateReply() {
-  const input = document.getElementById('portal-review-input').value;
-  const tone = document.getElementById('portal-tone-select').value;
-  state.portalReplyInput = input;
-  state.portalReplyTone = tone;
-  state.portalReplyOutput = generateOwnerReplyText(state.portalBusiness, input, tone);
-  render();
-}
-
-// =========================================================================
-// RENDER HELPERS
-// =========================================================================
-function renderErrorBanner() {
-  if (!state.dbError) return '';
-  return `
-    <div class="mb-4 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 text-xs sm:text-sm">
-      ${escapeHtml(state.dbError)}
-    </div>
-  `;
-}
-
-function renderThemeToggle() {
-  return `
-    <button onclick="toggleTheme()" title="Toggle Light/Dark Mode"
-      class="p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-sm">
-      <span class="dark:hidden">🌙</span>
-      <span class="hidden dark:inline">☀️</span>
-    </button>
-  `;
-}
-
-function renderMobileCardContent(biz) {
-  if (!biz) {
-    return `<div class="p-6 text-center text-sm text-slate-500">Select a business to preview its NFC/QR card.</div>`;
-  }
-  const tags = Array.isArray(biz.tags) && biz.tags.length ? biz.tags : DEFAULT_TAGS;
-  const reviewPreview = generateCustomerReviewText(biz, 5, tags.slice(0, 2));
-  return `
-    <div class="p-5 space-y-4">
-      <div class="text-center">
-        <div class="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white font-display font-bold flex items-center justify-center text-lg shadow-lg">
-          ${escapeHtml((biz.name || 'T').slice(0, 1).toUpperCase())}
-        </div>
-        <h4 class="mt-2.5 font-display font-bold text-base">${escapeHtml(biz.name)}</h4>
-        ${biz.city ? `<p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtml(biz.city)}</p>` : ''}
-      </div>
-      <div class="flex justify-center gap-1 text-amber-400 text-xl">★★★★★</div>
-      <div class="flex flex-wrap gap-1.5 justify-center">
-        ${tags.slice(0, 4).map((t, i) => `
-          <span class="px-2.5 py-1 rounded-full text-[11px] font-medium border ${i < 2 ? 'bg-indigo-600 text-white border-indigo-600' : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'}">${escapeHtml(t)}</span>
-        `).join('')}
-      </div>
-      <div class="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-xs leading-relaxed text-slate-700 dark:text-slate-200">
-        ${escapeHtml(reviewPreview)}
-      </div>
-      <div class="py-2.5 rounded-xl bg-indigo-600 text-white text-center text-xs font-semibold">
-        Copy &amp; Post on Google
-      </div>
-      <div class="grid grid-cols-3 gap-2 text-[11px] text-center font-medium">
-        ${biz.instagramUrl ? `<div class="py-2 rounded-lg bg-slate-100 dark:bg-slate-800">Instagram</div>` : ''}
-        ${biz.whatsappNumber ? `<div class="py-2 rounded-lg bg-slate-100 dark:bg-slate-800">WhatsApp</div>` : ''}
-        ${biz.websiteUrl ? `<div class="py-2 rounded-lg bg-slate-100 dark:bg-slate-800">Website</div>` : ''}
-      </div>
-    </div>
-  `;
-}
-
-// =========================================================================
-// MAIN VIEWS
-// =========================================================================
-function renderLoading() {
-  return `
-    <div class="min-h-screen flex flex-col items-center justify-center p-6">
-      <div class="w-10 h-10 rounded-full border-4 border-indigo-500/30 border-t-indigo-500 animate-spin mb-3"></div>
-      <p class="text-sm text-slate-500 dark:text-slate-400">${escapeHtml(state.loadingText)}</p>
-    </div>
-  `;
-}
-
-function renderOwnerLogin() {
-  const brand = (state.ownerConfig && state.ownerConfig.brandName) ? state.ownerConfig.brandName : 'TapNexa';
-  return `
-    <div class="min-h-screen flex flex-col items-center justify-center p-5 relative">
-      <div class="absolute top-4 right-4">${renderThemeToggle()}</div>
-      <div class="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-7 shadow-xl animate-fade-up">
-        ${renderErrorBanner()}
-        <div class="flex items-center gap-3 mb-5">
-          <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white font-display font-extrabold text-lg flex items-center justify-center shadow-lg">T</div>
-          <div>
-            <h1 class="text-xl font-bold tracking-tight">${escapeHtml(brand)} Admin</h1>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Owner portal secured by Firebase Auth</p>
-          </div>
-        </div>
-
-        ${state.ownerAuthError ? `
-          <div class="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 text-xs">
-            ${escapeHtml(state.ownerAuthError)}
-          </div>
-        ` : ''}
-
-        <form onsubmit="handleOwnerLogin(event)" class="space-y-4">
-          <div>
-            <label class="block text-xs font-medium mb-1.5 text-slate-600 dark:text-slate-400">Owner Email</label>
-            <input id="login-email" type="email" required value="${escapeHtml(OWNER_EMAIL)}"
-              class="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium mb-1.5 text-slate-600 dark:text-slate-400">Password</label>
-            <input id="login-pw" type="password" required placeholder="Enter your Firebase password"
-              class="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-          <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-md transition">
-            Sign In
-          </button>
-        </form>
-      </div>
-    </div>
-  `;
-}
-
-function renderOwnerDashboard() {
-  const brand = (state.ownerConfig && state.ownerConfig.brandName) ? state.ownerConfig.brandName : 'TapNexa';
-  const previewBiz = state.businesses.find(b => (b.slug || b.id) === state.selectedPreviewSlug) || state.businesses[0] || null;
-
-  return `
-    <header class="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/80 glass">
-      <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white font-display font-bold flex items-center justify-center shadow">T</div>
-          <div>
-            <div class="font-display font-bold text-sm leading-tight">${escapeHtml(brand)}</div>
-            <div class="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">● Firebase Synced</div>
-          </div>
-        </div>
-        <div class="flex items-center gap-2">
-          ${renderThemeToggle()}
-          <button onclick="logoutOwner()" class="px-3.5 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
-            Sign Out
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 animate-fade-up">
-      ${renderErrorBanner()}
-
-      <!-- Stats -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-6">
-        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <div class="text-xs text-slate-500 dark:text-slate-400">Businesses</div>
-          <div class="text-2xl font-display font-bold mt-1">${state.businesses.length}</div>
-        </div>
-        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <div class="text-xs text-slate-500 dark:text-slate-400">Dynamic QR Cards</div>
-          <div class="text-2xl font-display font-bold mt-1">${state.cards.length}</div>
-        </div>
-        <div class="col-span-2 sm:col-span-1 p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <div class="text-xs text-slate-500 dark:text-slate-400">Owner Account</div>
-          <div class="text-xs font-semibold truncate mt-2 text-indigo-600 dark:text-indigo-400">${escapeHtml(OWNER_EMAIL)}</div>
-        </div>
-      </div>
-
-      <!-- Tabs -->
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div class="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold">
-          <button onclick="state.activeTab='businesses';render()" class="px-4 py-2 rounded-lg transition ${state.activeTab === 'businesses' ? 'bg-white dark:bg-slate-800 shadow text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}">Businesses</button>
-          <button onclick="state.activeTab='cards';render()" class="px-4 py-2 rounded-lg transition ${state.activeTab === 'cards' ? 'bg-white dark:bg-slate-800 shadow text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}">Dynamic QRs &amp; Cards</button>
-          <button onclick="state.activeTab='preview';render()" class="px-4 py-2 rounded-lg transition ${state.activeTab === 'preview' ? 'bg-white dark:bg-slate-800 shadow text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}">Live Preview</button>
-        </div>
-        <div class="flex gap-2">
-          <button onclick="openCardModal()" class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold">+ New Card</button>
-          <button onclick="openBusinessModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm">+ Add Business</button>
-        </div>
-      </div>
-
-      ${state.activeTab === 'businesses' ? renderBusinessesTab() : ''}
-      ${state.activeTab === 'cards' ? renderCardsTab() : ''}
-      ${state.activeTab === 'preview' ? renderPreviewTab(previewBiz) : ''}
-    </main>
-  `;
-}
-
-function renderBusinessesTab() {
-  if (!state.businesses.length) {
-    return `
-      <div class="rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 p-10 text-center bg-white/50 dark:bg-slate-900/40">
-        <h3 class="font-display font-bold text-base mb-1">No businesses yet</h3>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">Add your first client business to generate review links and QR cards.</p>
-        <button onclick="openBusinessModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Add Business</button>
-      </div>
-    `;
-  }
-  return `
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      ${state.businesses.map(biz => {
-        const slug = biz.slug || biz.id;
-        const custUrl = `${baseUrl()}?b=${encodeURIComponent(slug)}`;
-        const portalUrl = `${baseUrl()}?portal=${encodeURIComponent(slug)}`;
-        return `
-          <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-4">
-            <div class="flex items-start justify-between gap-3">
-              <div>
-                <h3 class="font-display font-bold text-base">${escapeHtml(biz.name)}</h3>
-                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${escapeHtml(slug)}${biz.city ? ' · ' + escapeHtml(biz.city) : ''}</p>
-              </div>
-              <div class="flex gap-1.5">
-                <button onclick="openBusinessModal('${escapeHtml(slug)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700">Edit</button>
-                <button onclick="deleteBusiness('${escapeHtml(slug)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-500 hover:bg-rose-500/10">Delete</button>
-              </div>
-            </div>
-            <div class="flex flex-wrap gap-2 text-xs">
-              <button onclick="copyText('${escapeHtml(custUrl)}', 'Customer link copied')" class="px-3 py-1.5 rounded-lg bg-indigo-600/10 text-indigo-600 dark:text-indigo-400 font-semibold hover:bg-indigo-600/20">Copy Review Link</button>
-              <button onclick="openQrModal('${escapeHtml(biz.name)}', '${escapeHtml(custUrl)}')" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 font-medium hover:bg-slate-200 dark:hover:bg-slate-700">QR Code</button>
-              <button onclick="copyText('${escapeHtml(portalUrl)}', 'Client portal link copied')" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 font-medium hover:bg-slate-200 dark:hover:bg-slate-700">Portal Link</button>
-              <a href="${escapeHtml(custUrl)}" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-medium hover:bg-slate-100 dark:hover:bg-slate-800">Open ↗</a>
-            </div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
-
-function renderCardsTab() {
-  if (!state.cards.length) {
-    return `
-      <div class="rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 p-10 text-center bg-white/50 dark:bg-slate-900/40">
-        <h3 class="font-display font-bold text-base mb-1">No Dynamic QR cards yet</h3>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">Create reusable card IDs (like TNX-001) to assign or reassign to any business anytime.</p>
-        <button onclick="openCardModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Create Card</button>
-      </div>
-    `;
-  }
-  return `
-    <div class="space-y-3">
-      ${state.cards.map(card => {
-        const cardId = card.cardId || card.id;
-        const cardUrl = `${baseUrl()}?c=${encodeURIComponent(cardId)}`;
-        return `
-          <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div class="flex items-center gap-2">
-                <span class="font-display font-bold text-sm">${escapeHtml(cardId)}</span>
-                ${card.label ? `<span class="text-xs text-slate-500 dark:text-slate-400">· ${escapeHtml(card.label)}</span>` : ''}
-              </div>
-              <div class="text-xs text-slate-500 dark:text-slate-400 break-all mt-0.5">${escapeHtml(cardUrl)}</div>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <select onchange="assignCard('${escapeHtml(cardId)}', this.value)"
-                class="px-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                <option value="">— Unassigned —</option>
-                ${state.businesses.map(b => {
-                  const s = b.slug || b.id;
-                  return `<option value="${escapeHtml(s)}" ${card.businessSlug === s ? 'selected' : ''}>${escapeHtml(b.name)}</option>`;
-                }).join('')}
-              </select>
-              <button onclick="openQrModal('Card ${escapeHtml(cardId)}', '${escapeHtml(cardUrl)}')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700">QR</button>
-              <button onclick="copyText('${escapeHtml(cardUrl)}', 'Card link copied')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600/10 text-indigo-600 dark:text-indigo-400">Copy</button>
-              <button onclick="deleteCard('${escapeHtml(cardId)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-500 hover:bg-rose-500/10">Delete</button>
-            </div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
-
-function renderPreviewTab(previewBiz) {
-  return `
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-      <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-        <h3 class="font-display font-bold text-base">Live Mobile Card Preview</h3>
-        <p class="text-xs text-slate-500 dark:text-slate-400">See how your customer's phone screen looks when they tap the NFC card or scan the QR code.</p>
-        <select onchange="state.selectedPreviewSlug=this.value;render()"
-          class="w-full px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-          ${state.businesses.length
-            ? state.businesses.map(b => `<option value="${escapeHtml(b.slug || b.id)}" ${(b.slug || b.id) === state.selectedPreviewSlug ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')
-            : `<option value="">No businesses added yet</option>`}
-        </select>
-      </div>
-      <div class="flex justify-center">
-        <div class="w-[300px] rounded-[2.25rem] border-[8px] border-slate-800 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-2xl overflow-hidden">
-          <div class="h-5 w-28 mx-auto mt-2 rounded-full bg-slate-800 dark:bg-slate-700"></div>
-          ${renderMobileCardContent(previewBiz)}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderCustomerView() {
-  const biz = state.customerBusiness;
-  if (state.dbError) {
-    return `<div class="min-h-screen flex items-center justify-center p-6"><div class="max-w-sm w-full">${renderErrorBanner()}</div></div>`;
-  }
-  if (!biz) {
-    return `
-      <div class="min-h-screen flex items-center justify-center p-6 text-center">
-        <div class="max-w-sm w-full p-7 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg">
-          <h1 class="font-display font-bold text-lg mb-2">Card Not Assigned Yet</h1>
-          <p class="text-xs text-slate-500 dark:text-slate-400">
-            ${routeCardId ? `Card <strong>${escapeHtml(routeCardId)}</strong> is not linked to a business yet.` : 'No business found for this link.'}
-          </p>
-        </div>
-      </div>
-    `;
-  }
-  const tags = Array.isArray(biz.tags) && biz.tags.length ? biz.tags : DEFAULT_TAGS;
-  return `
-    <div class="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6 relative">
-      <div class="absolute top-4 right-4">${renderThemeToggle()}</div>
-      <div class="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl animate-fade-up space-y-5">
-        <div class="text-center">
-          <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white font-display font-extrabold text-2xl flex items-center justify-center shadow-lg">
-            ${escapeHtml((biz.name || 'T').slice(0, 1).toUpperCase())}
-          </div>
-          <h1 class="mt-3 font-display font-bold text-xl">${escapeHtml(biz.name)}</h1>
-          ${biz.city ? `<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${escapeHtml(biz.city)}</p>` : ''}
-        </div>
-
-        <!-- Star Selector -->
-        <div class="text-center">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">How was your experience?</p>
-          <div class="inline-flex gap-1.5 text-3xl">
-            ${[1, 2, 3, 4, 5].map(n => `
-              <button onclick="setCustomerRating(${n})" class="transition transform hover:scale-110 ${n <= state.selectedRating ? 'text-amber-400' : 'text-slate-300 dark:text-slate-700'}">★</button>
-            `).join('')}
-          </div>
-        </div>
-
-        <!-- Highlight Tags -->
-        <div class="flex flex-wrap justify-center gap-2">
-          ${tags.map(tag => {
-            const active = state.selectedTags.includes(tag);
-            return `
-              <button onclick="toggleCustomerTag('${escapeHtml(tag)}')"
-                class="px-3 py-1.5 rounded-full text-xs font-medium border transition ${active ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">
-                ${escapeHtml(tag)}
-              </button>
-            `;
-          }).join('')}
-        </div>
-
-        <!-- Review Box -->
-        <div>
-          <div class="flex items-center justify-between mb-1.5">
-            <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Suggested review (edit if you like)</span>
-            <button onclick="regenerateReview()" class="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">↻ Regenerate</button>
-          </div>
-          <textarea id="review-text-box" rows="4"
-            class="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500">${escapeHtml(state.generatedReview)}</textarea>
-        </div>
-
-        <button onclick="copyAndGoToGoogle()"
-          class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-md transition">
-          Copy Review &amp; Post on Google ↗
-        </button>
-        <p class="text-[11px] text-center text-slate-400">By posting, you confirm this review reflects your genuine experience and agree to our <a href="terms.html" class="underline">Terms</a> and <a href="privacy.html" class="underline">Privacy Policy</a>. TapNexa does not collect your name or phone number.</p>
-
-        <!-- Social Links -->
-        ${(biz.instagramUrl || biz.whatsappNumber || biz.websiteUrl) ? `
-          <div class="pt-2 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3 gap-2 text-xs font-semibold text-center">
-            ${biz.instagramUrl ? `<a href="${escapeHtml(biz.instagramUrl)}" target="_blank" rel="noopener" class="py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition">Instagram</a>` : ''}
-            ${biz.whatsappNumber ? `<a href="https://wa.me/${escapeHtml(biz.whatsappNumber)}" target="_blank" rel="noopener" class="py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition">WhatsApp</a>` : ''}
-            ${biz.websiteUrl ? `<a href="${escapeHtml(biz.websiteUrl)}" target="_blank" rel="noopener" class="py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition">Website</a>` : ''}
-          </div>
-        ` : ''}
-      </div>
-      <p class="mt-4 text-[11px] text-slate-400">Powered by TapNexa · <a href="privacy.html" class="underline">Privacy</a> · <a href="terms.html" class="underline">Terms</a></p>
-    </div>
-  `;
-}
-
-function renderPortalView() {
-  const biz = state.portalBusiness;
-  if (!biz) {
-    return `
-      <div class="min-h-screen flex items-center justify-center p-6 text-center">
-        <div class="max-w-sm w-full p-7 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <h1 class="font-display font-bold text-lg">Portal Not Found</h1>
-          <p class="text-xs text-slate-500 mt-1">Check the business portal link and try again.</p>
-        </div>
-      </div>
-    `;
-  }
-  if (!state.portalAuthed) {
-    return `
-      <div class="min-h-screen flex items-center justify-center p-5 relative">
-        <div class="absolute top-4 right-4">${renderThemeToggle()}</div>
-        <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-7 shadow-xl">
-          <h1 class="font-display font-bold text-lg mb-1">${escapeHtml(biz.name)} Portal</h1>
-          <p class="text-xs text-slate-500 dark:text-slate-400 mb-5">Enter your passcode to open your review reply assistant.</p>
-          <form onsubmit="handlePortalLogin(event)" class="space-y-3">
-            <input id="portal-pass-input" type="password" required placeholder="Enter passcode"
-              class="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm" />
-            <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm">Unlock Portal</button>
-          </form>
-        </div>
-      </div>
-    `;
-  }
-  const reviewLink = `${baseUrl()}?b=${encodeURIComponent(biz.slug || biz.id)}`;
-  return `
-    <div class="min-h-screen p-4 sm:p-6 max-w-3xl mx-auto space-y-5 animate-fade-up">
-      <div class="flex items-center justify-between">
-        <div>
-          <h1 class="font-display font-bold text-xl">${escapeHtml(biz.name)}</h1>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Client Review Portal</p>
-        </div>
-        ${renderThemeToggle()}
-      </div>
-
-      <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-        <div class="text-xs break-all text-slate-600 dark:text-slate-300"><strong>Your Review Link:</strong> ${escapeHtml(reviewLink)}</div>
-        <button onclick="copyText('${escapeHtml(reviewLink)}', 'Link copied')" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Copy Link</button>
-      </div>
-
-      <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-        <h2 class="font-display font-bold text-base">Quick Review Reply Assistant</h2>
-        <textarea id="portal-review-input" rows="3" placeholder="Paste a customer's Google review here..."
-          class="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm">${escapeHtml(state.portalReplyInput)}</textarea>
-        <div class="flex flex-wrap gap-2">
-          <select id="portal-tone-select" class="px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-            <option ${state.portalReplyTone === 'Warm & Professional' ? 'selected' : ''}>Warm & Professional</option>
-            <option ${state.portalReplyTone === 'Friendly & Casual' ? 'selected' : ''}>Friendly & Casual</option>
-            <option ${state.portalReplyTone === 'Short & Crisp' ? 'selected' : ''}>Short & Crisp</option>
-          </select>
-          <button onclick="handleGenerateReply()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Generate Reply</button>
-        </div>
-        ${state.portalReplyOutput ? `
-          <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-3">
-            <p class="text-sm leading-relaxed">${escapeHtml(state.portalReplyOutput)}</p>
-            <button onclick="copyText(${JSON.stringify(state.portalReplyOutput)}, 'Reply copied')" class="px-3.5 py-1.5 rounded-lg bg-indigo-600/10 text-indigo-600 dark:text-indigo-400 text-xs font-semibold">Copy Reply</button>
-          </div>
-        ` : ''}
-      </div>
-    </div>
-  `;
-}
-
-function render() {
-  const app = document.getElementById('app');
-  if (!app) return;
-  if (state.loading) {
-    app.innerHTML = renderLoading();
-  } else if (routeCardId || routeBusinessSlug) {
-    app.innerHTML = renderCustomerView();
-  } else if (routePortalSlug) {
-    app.innerHTML = renderPortalView();
-  } else if (!state.ownerUser || (state.ownerUser.email || '').toLowerCase() !== OWNER_EMAIL.toLowerCase()) {
-    app.innerHTML = renderOwnerLogin();
-  } else {
-    app.innerHTML = renderOwnerDashboard();
-  }
-}
-
-// Boot App
-if (routeCardId || routeBusinessSlug) {
-  loadCustomerRoute();
-} else if (routePortalSlug) {
-  loadPortalRoute();
-} else {
-  loadOwnerRoute();
-}
-
-// Keyboard awareness (mobile): keep focused inputs visible above keyboard
-if (window.visualViewport) {
-  const onKb = () => {
-    const kb = Math.max(0, window.innerHeight - window.visualViewport.height);
-    document.body.classList.toggle('kb-open', kb > 120);
-    document.documentElement.style.setProperty('--kb-h', kb + 'px');
-  };
-  window.visualViewport.addEventListener('resize', onKb);
-  document.addEventListener('focusin', (e) => {
-    if (e.target.matches('input, textarea, select')) setTimeout(() => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 250);
+function bindHoldButtons() {
+  document.querySelectorAll('[data-hold]').forEach(btn => {
+    const code = btn.getAttribute('data-hold');
+    let timer = null;
+    const start = e => {
+      e.preventDefault();
+      btn.classList.add('holding');
+      timer = setTimeout(() => { btn.classList.remove('holding'); setDisabled(code, true); }, 1200);
+    };
+    const cancel = () => { clearTimeout(timer); btn.classList.remove('holding'); };
+    btn.addEventListener('pointerdown', start);
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, cancel));
+    btn.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && !timer) start(e); });
+    btn.addEventListener('keyup', cancel);
   });
 }
 
+/* ---------- NFC ---------- */
+async function writeNfc(code) {
+  const url = cardUrl(code);
+  if ('NDEFReader' in window) {
+    toast('Hold the NFC tag near your phone…');
+    try {
+      const reader = new NDEFReader();
+      await reader.write({ records: [{ recordType: 'url', data: url }] });
+      vibrate(V.success);
+      toast('NFC tag written for ' + code);
+      logActivity('Wrote NFC tag for ' + code);
+    } catch (e) {
+      vibrate(V.error);
+      await copyText(url, 'NFC writing failed — link copied for NFC Tools');
+    }
+  } else {
+    await copyText(url, 'Link copied — paste it in NFC Tools (iPhone cannot write tags from the browser)');
+  }
+}
+
+/* ---------- camera scan (opens directly) ---------- */
+let camStream = null, camRaf = null, camBusy = false;
+async function startScan() {
+  if (camBusy) return;
+  camBusy = true;
+  vibrate(V.tap);
+  openModal('<div class="modal"><div class="flex"><h2 class="section" style="margin:0">Scan a card</h2><span class="spacer"></span>' +
+    '<button class="btn btn-ghost btn-sm" onclick="closeModal()">Close</button></div>' +
+    '<div class="camera-stage"><video id="cam-video" playsinline muted></video>' +
+    '<div class="camera-frame"></div>' +
+    '<div id="cam-loading" style="position:absolute;inset:0;display:grid;place-items:center"><div class="spinner"></div></div></div>' +
+    '<p class="small muted" style="text-align:center">Point the camera at the card QR code.</p>' +
+    '<p class="field-error" id="cam-error" style="text-align:center"></p></div>');
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' }, audio: false,
+    });
+    const video = $('cam-video');
+    if (!video) { stopCamera(); return; }
+    video.srcObject = camStream;
+    await video.play();
+    video.classList.add('ready');
+    const loading = $('cam-loading'); if (loading) loading.remove();
+    scanLoop(video);
+  } catch (e) {
+    const err = $('cam-error');
+    if (err) {
+      err.textContent = 'Camera could not open. Allow camera permission, or enter the card code manually below.';
+      err.classList.add('show');
+    }
+    const loading = $('cam-loading'); if (loading) loading.remove();
+    vibrate(V.error);
+  } finally {
+    camBusy = false;
+  }
+}
+function stopCamera() {
+  if (camRaf) cancelAnimationFrame(camRaf);
+  camRaf = null;
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+}
+function scanLoop(video) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const detector = ('BarcodeDetector' in window) ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+  let done = false;
+  const finish = text => {
+    if (done) return;
+    const code = extractCode(text);
+    if (!code) return;
+    done = true;
+    vibrate(V.success);
+    closeModal();
+    showScanResult(code);
+  };
+  const tick = async () => {
+    if (!camStream || done) return;
+    try {
+      if (detector) {
+        const codes = await detector.detect(video);
+        if (codes.length) { finish(codes[0].rawValue); return; }
+      } else if (window.jsQR && video.videoWidth) {
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const found = jsQR(img.data, img.width, img.height);
+        if (found) { finish(found.data); return; }
+      }
+    } catch (e) {}
+    camRaf = requestAnimationFrame(tick);
+  };
+  camRaf = requestAnimationFrame(tick);
+}
+
+/* ---------- render + init ---------- */
+function render() {
+  $('app').innerHTML = S.view === 'admin' ? renderAdmin() : renderCustomer();
+  bindBrandGesture();
+  if (S.view === 'admin' && S.user && !S.loading) {
+    drawCardQrs();
+    bindHoldButtons();
+    if (S.addBizOpen) previewReviewLink();
+  }
+}
+
+(function init() {
+  render();
+  if (auth) {
+    auth.onAuthStateChanged(user => {
+      S.user = (user && (user.email || '').toLowerCase() === OWNER_EMAIL.toLowerCase()) ? user : null;
+    });
+  }
+  loadCustomer();
+})();

@@ -24,6 +24,10 @@ service cloud.firestore {
     match /cards/{cardId} {
       allow read: if true;
       allow write: if isOwner();
+      // Customers may only bump the scan counter by exactly 1
+      allow update: if request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['scans', 'lastScanAt'])
+        && request.resource.data.scans == resource.data.get('scans', 0) + 1;
     }
   }
 }
