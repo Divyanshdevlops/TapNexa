@@ -23,8 +23,10 @@ const params = new URLSearchParams(location.search);
 const routeCode = (params.get('c') || '').trim().toUpperCase();
 const routeSlug = (params.get('b') || '').trim();
 
+const isCustomerRoute = !!(routeCode || routeSlug);
 const S = {
-  view: 'customer',           // customer | admin
+  view: isCustomerRoute ? 'customer' : 'admin', // root = owner; customer only via card link
+  authReady: false,
   loading: true,
   error: '',
   user: null,
@@ -79,9 +81,10 @@ function closeModal() { stopCamera(); const r = $('modal-root'); r.innerHTML = '
 (function ambient() {
   let ticking = false;
   function update() {
-    const max = Math.max(1, document.documentElement.scrollHeight - innerHeight);
-    const p = Math.min(1, Math.max(0, scrollY / Math.min(max, 900)));
-    document.documentElement.style.setProperty('--glow', p.toFixed(3));
+    const max = document.documentElement.scrollHeight - innerHeight;
+    const p = max > 0 ? Math.min(1, Math.max(0, scrollY / max)) : 0;
+    const glow = document.getElementById('ambientGlow');
+    if (glow) glow.style.transform = 'translate3d(' + (p * innerWidth * 0.68).toFixed(1) + 'px,0,0) scale(' + (1 + p * 0.9).toFixed(3) + ',' + (1 + p * 0.15).toFixed(3) + ')';
     ticking = false;
   }
   addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
@@ -277,16 +280,18 @@ function socialsHtml(biz) {
   ).join('') + '</div>';
 }
 
+const BRAND_SVG = '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x="2" y="6" width="24" height="16" rx="4" fill="url(#lg)" stroke="#fbbf24" stroke-width="1.5"/><path d="M18 10.5a4.5 4.5 0 0 1 0 7M20.8 8.2a8 8 0 0 1 0 11.6" stroke="#2a1404" stroke-width="1.8" stroke-linecap="round"/><defs><linearGradient id="lg" x1="0" y1="0" x2="28" y2="28"><stop stop-color="#fde68a"/><stop offset="1" stop-color="#b45309"/></linearGradient></defs></svg>';
+function brandHtml() {
+  return '<div class="brand" id="brand-gesture" title="TapNexa">' + BRAND_SVG + '<span class="brand-name">TapNexa</span></div>';
+}
 function topTileCustomer(biz) {
-  return '<div class="glass top-tile">' +
-    '<div class="brand" id="brand-gesture" title="TapNexa"><div class="logo">N</div><div class="brand-name">TapNexa</div></div>' +
-    socialsHtml(biz) + '</div>';
+  return '<nav class="glass top-tile">' + brandHtml() + socialsHtml(biz) + '</nav>';
 }
 function footerLinks() {
   return '<div class="footer-links">Powered by TapNexa &nbsp;·&nbsp; <a href="/privacy.html">Privacy Policy</a> &nbsp;·&nbsp; <a href="/terms.html">Terms &amp; Conditions</a></div>';
 }
 function skeleton() {
-  return '<div class="glass top-tile"><div class="logo">N</div><div class="brand-name">TapNexa</div></div>' +
+  return '<nav class="glass top-tile">' + brandHtml() + '</nav>' +
     '<div class="skel" style="height:190px"></div><div class="skel" style="height:120px"></div><div class="skel" style="height:90px"></div>';
 }
 
@@ -321,12 +326,12 @@ function renderCustomer() {
   if (S.loading) return skeleton();
   if (S.custState === 'inactive' || S.custState === 'notfound') {
     return topTileCustomer(null) +
-      '<div class="glass tile-main empty"><div class="display">This card isn\'t active yet</div>' +
+      '<div class="phone glass empty"><div class="display">This card isn\'t active yet</div>' +
       '<p>Please ask the business to activate this TapNexa card, then tap or scan again.</p></div>' + footerLinks();
   }
   if (S.custState !== 'ok' || !S.custBiz) {
     return topTileCustomer(null) +
-      '<div class="glass tile-main empty"><div class="display">Tap. Review. Done.</div>' +
+      '<div class="phone glass empty"><div class="display">Tap. Review. Done.</div>' +
       '<p>Scan a TapNexa card or QR code at a business to leave your review in under 30 seconds.</p>' +
       (S.error ? '<p class="mt" style="color:#ff9a9a">' + esc(S.error) + '</p>' : '') +
       '</div>' + footerLinks();
@@ -339,17 +344,21 @@ function renderCustomer() {
   const chips = tags.map(t =>
     '<button class="chip' + (S.tags.includes(t) ? ' on' : '') + '" onclick="toggleTag(\'' + esc(t).replace(/'/g, "\\'") + '\')">' + esc(t) + '</button>'
   ).join('');
+  const ratingWords = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
   return topTileCustomer(biz) +
-    '<div class="glass tile-main" style="text-align:center">' +
-      '<h1 style="font-size:27px;font-weight:700">' + esc(biz.name) + '</h1>' +
-      (biz.city ? '<p class="muted">' + esc(biz.city) + '</p>' : '') +
-      '<p class="mt">How was your experience?</p>' +
-      '<div class="stars">' + stars + '</div>' +
+    '<div class="phone glass">' +
+      '<div class="avatar" aria-hidden="true">' + esc((biz.name || 'T').trim().charAt(0).toUpperCase()) + '</div>' +
+      '<div class="center"><h2>' + esc(biz.name) + '</h2>' +
+      '<p class="muted small">' + (biz.city ? esc(biz.city) + ' · ' : '') + 'How was your visit?</p></div>' +
+      '<div class="stars" role="radiogroup" aria-label="Your rating">' + stars + '</div>' +
+      '<p class="rating-label">' + (S.rating ? ratingWords[S.rating] + ' — ' + S.rating + ' star' + (S.rating > 1 ? 's' : '') : 'Tap a star to rate') + '</p>' +
+      '<label>What did you like? <span class="faint">(optional)</span></label>' +
       '<div class="chips">' + chips + '</div>' +
-      '<label for="review-box" style="text-align:left">Your review — edit it in your own words</label>' +
-      '<textarea id="review-box" class="field review-box" oninput="S.reviewEdited=true">' + esc(S.review) + '</textarea>' +
-      '<button class="btn btn-ghost btn-block mt" onclick="newReview()">↻ Try a different version</button>' +
-      '<button class="btn btn-block mt" onclick="copyAndPost()">Copy &amp; post on Google</button>' +
+      '<label for="review-box">Your review <span class="faint">(edit it in your own words)</span></label>' +
+      '<textarea id="review-box" class="field review-box" enterkeyhint="done" oninput="S.reviewEdited=true">' + esc(S.review) + '</textarea>' +
+      '<div class="actions"><button class="btn btn-ghost" onclick="newReview()">↻ Try a different version</button>' +
+      '<button class="btn" onclick="copyAndPost()">Copy &amp; post on Google</button></div>' +
+      '<p class="hint small faint">Takes under 20 seconds · No app needed</p>' +
       '<p class="consent">By posting, you confirm this is your genuine experience. TapNexa does not collect your name or phone number for reviews. See our <a href="/privacy.html">Privacy Policy</a> and <a href="/terms.html">Terms</a>.</p>' +
     '</div>' + footerLinks();
 }
@@ -385,17 +394,18 @@ function assignedBusinesses() {
 function cardStatus(c) { return c.disabled ? 'disabled' : (c.businessSlug ? 'live' : 'free'); }
 
 function renderAdmin() {
+  if (!S.authReady && !S.user) return skeleton();
   if (!S.user) return renderLogin();
   if (S.loading) return skeleton();
   const head =
-    '<div class="glass top-tile">' +
-      '<div class="brand" id="brand-gesture"><div class="logo">N</div><div><div class="brand-name">TapNexa</div>' +
-      '<div class="small muted">' + greeting() + '</div></div></div>' +
+    '<nav class="glass top-tile">' + brandHtml() +
       '<div class="top-actions">' +
         '<button class="icon-btn" onclick="openHistory()" aria-label="Recent activity">' + ICONS.history + '</button>' +
         '<button class="icon-btn" onclick="startScan()" aria-label="Scan and assign">' + ICONS.scan + '</button>' +
-      '</div></div>' +
-    '<div class="glass tabs" style="padding:6px">' +
+      '</div></nav>' +
+    '<p class="eyebrow">Owner admin</p>' +
+    '<h1 class="admin-h1">' + greeting() + ', <span class="grad">TapNexa</span></h1>' +
+    '<div class="tabs">' +
       '<button class="tab' + (S.adminTab === 'overview' ? ' active' : '') + '" onclick="setTab(\'overview\')">Overview</button>' +
       '<button class="tab' + (S.adminTab === 'qr' ? ' active' : '') + '" onclick="setTab(\'qr\')">QR Manager</button>' +
     '</div>' +
@@ -407,9 +417,9 @@ function renderAdmin() {
 function setTab(t) { S.adminTab = t; vibrate(V.tap); render(); }
 
 function renderLogin() {
-  return '<div class="glass top-tile"><div class="brand"><div class="logo">N</div><div class="brand-name">TapNexa</div></div></div>' +
-    '<form class="glass tile-main" onsubmit="return login(event)">' +
-      '<h1 class="greet">Admin sign in</h1>' +
+  return '<nav class="glass top-tile">' + brandHtml() + '</nav>' +
+    '<form class="phone glass" onsubmit="return login(event)">' +
+      '<p class="eyebrow">Owner admin</p><h1 class="greet" style="margin-top:8px">Admin sign in</h1>' +
       '<p class="muted small mt">Only the owner account can open the dashboard.</p>' +
       '<label for="login-email">Email</label>' +
       '<input id="login-email" class="field" type="email" autocomplete="username" enterkeyhint="next" placeholder="you@example.com" />' +
@@ -417,10 +427,9 @@ function renderLogin() {
       '<input id="login-pw" class="field" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="Your password" />' +
       '<p class="field-error" id="login-error"></p>' +
       '<button class="btn btn-block mt" type="submit" id="login-btn">Sign in</button>' +
-      '<button class="btn btn-ghost btn-block mt" type="button" onclick="backToCustomer()">Back to customer page</button>' +
     '</form>' + footerLinks();
 }
-function backToCustomer() { S.view = 'customer'; render(); }
+function backToCustomer() { S.view = isCustomerRoute ? 'customer' : 'admin'; render(); }
 async function login(e) {
   e.preventDefault();
   const email = $('login-email').value.trim(), pw = $('login-pw').value;
@@ -446,7 +455,7 @@ async function login(e) {
 async function signOut() {
   try { await auth.signOut(); } catch (e) {}
   S.user = null; S.businesses = []; S.cards = []; S.batches = []; S.activity = [];
-  S.view = 'customer'; toast('Signed out'); render();
+  S.view = 'admin'; toast('Signed out'); render();
 }
 
 function renderOverview() {
@@ -461,10 +470,10 @@ function renderOverview() {
   const top = assigned.map(b => ({ b, n: scansByBiz[b.slug || b.id] || 0 })).sort((a, b) => b.n - a.n).slice(0, 5);
 
   let html = '<div class="stats">' +
-    stat(assigned.length, 'Live businesses') + stat(live, 'Live cards') +
-    stat(free, 'Free cards') + stat(scans, 'Total scans') + '</div>';
-
-  html += '<div class="glass"><h2 class="section">Card &amp; batch health</h2>' +
+    stat(assigned.length, 'Assigned businesses') + stat(live, 'Cards live (assigned)') +
+    stat(scans, 'Total card scans') + stat(free, 'Free cards') + '</div>';
+  html += assignedPanel(assigned);
+  html += '<div class="ov-grid"><div class="glass panel"><h2 class="section">Card &amp; batch health</h2>' +
     '<p class="section-sub">' + S.cards.length + ' cards in ' + S.batches.length + ' batch' + (S.batches.length === 1 ? '' : 'es') + '</p>' +
     '<div class="health-bar">' +
       '<i style="width:' + (live / total * 100) + '%;background:var(--ok)"></i>' +
@@ -474,24 +483,28 @@ function renderOverview() {
     '<span><span class="dot" style="background:var(--amber)"></span>Free ' + free + '</span>' +
     '<span><span class="dot" style="background:var(--danger)"></span>Disabled ' + off + '</span></div></div>';
 
-  html += '<div class="glass"><h2 class="section">Top businesses</h2><p class="section-sub">By card scans</p>' +
+  html += '<div class="glass panel"><div class="panel-head"><h2 class="section">Top businesses</h2><span class="small muted">By card scans</span></div>' +
     (top.length ? top.map(({ b, n }) =>
       '<div class="row"><div class="grow"><div class="title">' + esc(b.name) + '</div>' +
       '<div class="sub">' + esc(b.city || '') + '</div></div><span class="pill pill-live">' + n + ' scans</span></div>').join('')
       : '<div class="empty"><div class="display">No live businesses yet</div><p>Assign a card in QR Manager and it will appear here.</p></div>') +
     '</div>';
 
-  html += '<div class="glass"><h2 class="section">Assigned businesses</h2><p class="section-sub">Only businesses with a live card are shown here.</p>' +
+  html += '</div>';
+  return html;
+}
+function assignedPanel(assigned) {
+  return '<div class="glass panel"><div class="panel-head"><h2 class="section">Assigned businesses</h2>' +
+    '<span class="small muted">Only businesses with a live card</span></div>' +
     (assigned.length ? assigned.map(b => {
       const slug = b.slug || b.id;
       const n = S.cards.filter(c => c.businessSlug === slug && !c.disabled).length;
-      return '<div class="row"><div class="grow"><div class="title">' + esc(b.name) + '</div>' +
+      return '<div class="row"><div class="biz-av">' + esc((b.name || 'T').trim().charAt(0).toUpperCase()) + '</div><div class="grow"><div class="title">' + esc(b.name) + '</div>' +
         '<div class="sub">' + esc(b.city || '') + ' · ' + n + ' card' + (n === 1 ? '' : 's') + '</div></div>' +
         '<button class="btn btn-ghost btn-sm" onclick="editBusiness(\'' + esc(slug) + '\')">Edit</button></div>';
     }).join('')
       : '<div class="empty"><div class="display">Nothing assigned yet</div><p>Add a business and assign a printed card to go live.</p></div>') +
     '</div>';
-  return html;
 }
 function stat(num, lbl) {
   return '<div class="glass stat" style="margin:0"><div class="num">' + num + '</div><div class="lbl">' + lbl + '</div></div>';
@@ -1016,6 +1029,7 @@ function scanLoop(video) {
 
 /* ---------- render + init ---------- */
 function render() {
+  document.body.dataset.screen = S.view === 'admin' ? 'admin' : 'review';
   $('app').innerHTML = S.view === 'admin' ? renderAdmin() : renderCustomer();
   bindBrandGesture();
   if (S.view === 'admin' && S.user && !S.loading) {
@@ -1028,9 +1042,19 @@ function render() {
 (function init() {
   render();
   if (auth) {
-    auth.onAuthStateChanged(user => {
+    auth.onAuthStateChanged(async user => {
       S.user = (user && (user.email || '').toLowerCase() === OWNER_EMAIL.toLowerCase()) ? user : null;
+      S.authReady = true;
+      if (S.view === 'admin') {
+        if (S.user) {
+          S.loading = true; render();
+          try { await refreshAdmin(); } catch (e) { S.error = 'Could not load data. Check your connection.'; }
+          S.loading = false;
+        }
+        render();
+      }
     });
-  }
-  loadCustomer();
+  } else { S.authReady = true; if (S.view === 'admin') render(); }
+  if (isCustomerRoute) loadCustomer();
+  else { S.loading = false; }
 })();
