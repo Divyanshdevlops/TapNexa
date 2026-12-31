@@ -1,4 +1,4 @@
-// TapNexa V2 — Reel Glass UI, real Firebase backend
+// TapNexa V2 UI, real Firebase backend
 // Data model (existing Firestore rules, no weakening):
 //   businesses/{slug}  public read, owner write
 //   cards/{CODE}       public read, owner write

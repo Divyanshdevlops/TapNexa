@@ -1,4 +1,4 @@
-/* TapNexa V2 — Reel Glass */
+/* TapNexa V2 */
 :root{
   --bg:#0a0806; --glass:rgba(255,244,224,.055); --glass2:rgba(255,244,224,.09);
   --line:rgba(255,214,150,.16); --text:#f7f1e5; --muted:#b8ab94;
@@ -232,7 +232,7 @@ body.kb-open #toast{bottom:auto;top:16px}
 .greet{font-size:26px;font-weight:700}
 .review-box{min-height:110px;font-size:16px;line-height:1.55}
 
-/* ===== Demo-parity layer (matches tapnexa-v2-reel-glass exactly) ===== */
+/* ===== Demo-parity layer (matches the TapNexa V2 design exactly) ===== */
 :root{--fs-sm:13px;--fs-md:16px;--fs-lg:24px;--fs-xl:40px;--bg:#070503;--text:#fff7ea;--muted:#cbb59a;--faint:#9a7f63;--amber:#f59e0b;--amber2:#b45309;--hot:#fbbf24;--glass:rgba(22,17,12,.46);--glass2:rgba(34,26,18,.60);--line:rgba(255,214,165,.16);--ok:#86efac;--danger:#fca5a5;--r:24px}
 body{background:var(--bg);overflow-x:hidden}
 #ambient{position:fixed;inset:0;top:0;left:0;width:auto;height:auto;z-index:0;overflow:hidden;background:#070503;filter:none;opacity:1;transform:none}

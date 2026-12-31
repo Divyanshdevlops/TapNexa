@@ -8,7 +8,7 @@ A customer simply **taps the card** (or scans the QR code) at the counter, picks
 
 ---
 
-## ✨ Version 2 — Reel Glass
+## ✨ Version 2
 
 - **Customer page** — dark layered glass with fire-amber ambient light, star rating, sentiment chips, organic review drafts that never repeat, copy & post on Google, business social links (Instagram, WhatsApp, Google, website)
 - **Google Maps link → review link** — paste a Maps link while adding a business; TapNexa generates the direct star-rating review link automatically (Copy / Test built in)
@@ -32,7 +32,7 @@ Opening the root URL goes straight to owner admin sign-in. Customers reach the r
 index.html            App shell (customer + admin)
 privacy.html          Privacy Policy
 terms.html            Terms & Conditions
-css/styles.css        Reel Glass design system
+css/styles.css        TapNexa V2 design system
 js/firebase-config.js Firebase web config + owner email
 js/app.js             Application logic
 firestore.rules       Firestore security rules
