@@ -694,7 +694,7 @@ function scanResultHtml(r) {
 function bizOptionsSelect(card) {
   const code = card.cardId || card.id;
   return '<select class="field assign-select" onchange="assignCard(\'' + esc(code) + '\', this.value)">' +
-    '<option value="">Assign to business…</option>' +
+    '<option value="">Assign to business</option>' +
     S.businesses.map(b => '<option value="' + esc(b.slug || b.id) + '">' + esc(b.name) + '</option>').join('') +
     '</select>';
 }
