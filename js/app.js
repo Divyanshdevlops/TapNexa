@@ -8,6 +8,32 @@
 // until published it fails silently and everything else works.
 
 const SITE_URL = 'https://gettapnexa.web.app';
+/* Low-end Android: drop backdrop blur entirely (CSS .perf-lite) */
+try {
+  const nav = navigator;
+  if ((nav.hardwareConcurrency && nav.hardwareConcurrency <= 4) ||
+      (nav.deviceMemory && nav.deviceMemory <= 2) ||
+      (nav.connection && nav.connection.saveData)) {
+    document.body.classList.add('perf-lite');
+  }
+} catch (e) {}
+/* Lazy-load heavy libs only when needed (QR drawing / camera fallback),
+   so first load on Android does not parse them. */
+const _libCache = {};
+function loadLib(src) {
+  if (!_libCache[src]) {
+    _libCache[src] = new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src; el.onload = resolve; el.onerror = reject;
+      document.head.appendChild(el);
+    });
+  }
+  return _libCache[src];
+}
+const ensureQrLib = () => window.qrcode ? Promise.resolve()
+  : loadLib('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js');
+const ensureJsQr = () => window.jsQR ? Promise.resolve()
+  : loadLib('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js');
 const DEFAULT_TAGS = ['Great Service', 'Friendly Staff', 'Fast & Clean', 'Value for Money', 'Good Ambience', 'Worth the Price'];
 
 let db = null, auth = null;
@@ -80,10 +106,13 @@ function closeModal() { stopCamera(); const r = $('modal-root'); r.innerHTML = '
 
 /* Ambient glow: scroll down expands (stays), scroll up shrinks. No vertical drift. */
 (function ambient() {
-  let ticking = false;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let ticking = false, lastP = -1;
   function update() {
     const max = document.documentElement.scrollHeight - innerHeight;
     const p = max > 0 ? Math.min(1, Math.max(0, scrollY / max)) : 0;
+    if (Math.abs(p - lastP) < 0.004) { ticking = false; return; }
+    lastP = p;
     const glow = document.getElementById('ambientGlow');
     if (glow) glow.style.transform = 'translate3d(' + (p * innerWidth * 0.68).toFixed(1) + 'px,0,0) scale(' + (1 + p * 0.9).toFixed(3) + ',' + (1 + p * 0.15).toFixed(3) + ')';
     ticking = false;
@@ -790,13 +819,15 @@ function downloadCanvas(canvas, filename) {
   a.download = filename;
   a.click();
 }
-function downloadQr(code) {
+async function downloadQr(code) {
+  try { await ensureQrLib(); } catch (e) { toast('QR library could not load. Check your connection.'); return; }
   const canvas = document.createElement('canvas');
   drawQr(canvas, cardUrl(code), 900);
   downloadCanvas(canvas, code + '-qr.png');
   toast(code + ' QR downloaded');
 }
-function downloadSheet(batchId) {
+async function downloadSheet(batchId) {
+  try { await ensureQrLib(); } catch (e) { toast('QR library could not load. Check your connection.'); return; }
   const cards = S.cards.filter(c => c.batchId === batchId);
   if (!cards.length) { toast('No cards in this batch'); return; }
   const cols = 4, cell = 420, labelH = 64;
@@ -888,9 +919,10 @@ function cardHtml(card) {
     '<div class="flex mt">' + holdBtn + '</div></div>';
 }
 function drawCardQrs() {
-  document.querySelectorAll('canvas[data-qr]').forEach(cv => {
-    try { drawQr(cv, cardUrl(cv.getAttribute('data-qr')), 336); } catch (e) {}
+  const draw = () => document.querySelectorAll('canvas[data-qr]').forEach(cv => {
+    try { drawQr(cv, cardUrl(cv.getAttribute('data-qr')), 224); } catch (e) {}
   });
+  if (window.qrcode) draw(); else ensureQrLib().then(draw).catch(() => {});
 }
 async function setDisabled(code, disabled) {
   try {
@@ -923,22 +955,75 @@ function bindHoldButtons() {
 }
 
 /* ---------- NFC ---------- */
+let nfcAbort = null, nfcCancelled = false;
+function nfcModal(code, statusHtml, showCancel) {
+  const url = cardUrl(code);
+  openModal('<div class="modal"><div class="flex"><h2 class="section" style="margin:0">Write to NFC tag</h2>' +
+    '<span class="spacer"></span><button class="btn btn-ghost btn-sm" onclick="cancelNfc()">Close</button></div>' +
+    '<p class="small" id="nfc-status" style="margin:14px 0">' + statusHtml + '</p>' +
+    '<div class="link-line">' + esc(url) + '</div>' +
+    '<div class="flex mt">' +
+    '<button class="btn btn-ghost btn-sm" onclick="copyText(\'' + esc(url) + '\',\'Card link copied\')">Copy link for NFC Tools</button>' +
+    (showCancel ? '<button class="btn btn-ghost btn-sm" onclick="cancelNfc()">Cancel</button>' : '') +
+    '</div></div>');
+}
+function cancelNfc() {
+  nfcCancelled = true;
+  if (nfcAbort) { try { nfcAbort.abort('cancel'); } catch (e) {} }
+  closeModal();
+}
 async function writeNfc(code) {
   const url = cardUrl(code);
-  if ('NDEFReader' in window) {
-    toast('Hold the NFC tag near your phone…');
-    try {
-      const reader = new NDEFReader();
-      await reader.write({ records: [{ recordType: 'url', data: url }] });
-      vibrate(V.success);
-      toast('NFC tag written for ' + code);
-      logActivity('Wrote NFC tag for ' + code);
-    } catch (e) {
+  const isAndroid = /Android/i.test(navigator.userAgent);
+  // 1) Browser cannot write NFC at all (iPhone Safari, Firefox, in-app browsers…)
+  if (!window.isSecureContext || !('NDEFReader' in window)) {
+    vibrate(V.error);
+    nfcModal(code, isAndroid
+      ? '⚠️ <strong>This browser cannot write NFC tags.</strong> Open this page in <strong>Chrome on Android</strong> to write the tag here, or copy the link below and paste it in the NFC Tools app.'
+      : '⚠️ <strong>iPhone browsers cannot write NFC tags</strong> (Apple does not allow it). Copy the link below and paste it in the <strong>NFC Tools</strong> app — the tag will work the same after that.', false);
+    return;
+  }
+  // 2) Permission already denied
+  try {
+    const perm = await navigator.permissions.query({ name: 'nfc' });
+    if (perm && perm.state === 'denied') {
       vibrate(V.error);
-      await copyText(url, 'NFC writing failed — link copied for NFC Tools');
+      nfcModal(code, '⚠️ <strong>NFC permission is blocked for this site.</strong> In Chrome tap the lock icon in the address bar → Permissions → allow NFC, then try again. Or copy the link below for NFC Tools.', false);
+      return;
     }
-  } else {
-    await copyText(url, 'Link copied — paste it in NFC Tools (iPhone cannot write tags from the browser)');
+  } catch (e) { /* permissions API may not know 'nfc' — continue */ }
+  // 3) Try writing, with a clear waiting state + 25s timeout
+  nfcCancelled = false;
+  nfcModal(code, '📶 <strong>Hold the NFC tag flat against the back of your phone</strong> and keep it there…<br><span class="muted">Make sure NFC is ON in phone Settings → Connections. Waiting up to 25 seconds.</span>', true);
+  nfcAbort = new AbortController();
+  const timer = setTimeout(() => { if (nfcAbort) nfcAbort.abort('timeout'); }, 25000);
+  try {
+    const reader = new NDEFReader();
+    await reader.write({ records: [{ recordType: 'url', data: url }] }, { signal: nfcAbort.signal });
+    clearTimeout(timer); nfcAbort = null;
+    if (nfcCancelled) return;
+    vibrate(V.success);
+    nfcModal(code, '✅ <strong>Tag written for ' + esc(code) + '.</strong> Tap it with any phone to test — the TapNexa page should open.', false);
+    toast('NFC tag written for ' + code);
+    logActivity('Wrote NFC tag for ' + code);
+  } catch (e) {
+    clearTimeout(timer);
+    const aborted = nfcAbort && nfcAbort.signal.aborted;
+    const reason = aborted ? nfcAbort.signal.reason : null;
+    nfcAbort = null;
+    if (nfcCancelled || reason === 'cancel') return; // user closed it — stay closed
+    vibrate(V.error);
+    if (e && e.name === 'NotSupportedError') {
+      nfcModal(code, '⚠️ <strong>This phone has no NFC hardware</strong> (or it is switched off). Check Settings → Connections → NFC and turn it ON. If there is no NFC option there, this phone cannot write tags — use another Android phone with NFC, or copy the link below for NFC Tools on a phone that has it.', false);
+    } else if (e && e.name === 'NotAllowedError') {
+      nfcModal(code, '⚠️ <strong>NFC is off or permission was denied.</strong> Turn ON NFC in Settings → Connections, allow the permission popup, and try again. Or copy the link below for NFC Tools.', false);
+    } else if (reason === 'timeout' || (e && e.name === 'AbortError' && aborted)) {
+      nfcModal(code, '⏱️ <strong>No tag detected in 25 seconds.</strong> The tag may be too far, on the wrong spot (usually the top-back of the phone), or this phone may not have NFC. Move the tag slowly across the back of the phone and try again, or copy the link below for NFC Tools.', false);
+    } else if (e && (e.name === 'NotReadableError' || e.name === 'NetworkError' || e.name === 'InvalidStateError')) {
+      nfcModal(code, '⚠️ <strong>Tag found but writing failed.</strong> Hold it flat and still against the back of the phone and try again. If it keeps failing, the tag may be locked or damaged — try another tag, or copy the link below for NFC Tools.', false);
+    } else {
+      nfcModal(code, '⚠️ <strong>NFC writing failed</strong>' + (e && e.name ? ' (' + esc(e.name) + ')' : '') + '. Check NFC is ON in Settings → Connections and try again, or copy the link below for NFC Tools.', false);
+    }
   }
 }
 
@@ -956,6 +1041,7 @@ async function startScan() {
     '<p class="small muted" style="text-align:center">Point the camera at the card QR code.</p>' +
     '<p class="field-error" id="cam-error" style="text-align:center"></p></div>');
   try {
+    if (!('BarcodeDetector' in window)) { try { await ensureJsQr(); } catch (e) {} }
     camStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment' }, audio: false,
     });
