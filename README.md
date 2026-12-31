@@ -50,3 +50,24 @@ Cafes, restaurants, salons, clinics, gyms and every local business that lives on
 ## 👥 By Ascendra
 
 Built by **Divyansh and Harshit Bindal** — Ascendra builds websites and digital systems for local businesses.
+
+## 🔄 How It Works
+
+1. **Generate a batch** of 10, 15 or 20 cards in QR Manager and download the print sheet.
+2. **Print first, assign later** — every card carries a unique code (`TNX-0001`, …) as a classic black-and-white QR and an NFC-ready link: `https://gettapnexa.web.app/?c=CODE`.
+3. **Add the business** — paste its Google Maps link and TapNexa generates the direct Google star-rating review link automatically.
+4. **Scan & Assign** — point the camera at a printed card, pick the business, done. Assigned cards stay locked; they can be unassigned or disabled (hold-to-disable) any time, with undo.
+5. **Customer taps or scans** — star rating, a few keyword chips, an organic-sounding review draft they can edit, then Copy & post on Google.
+
+## 🔒 Security & Privacy
+
+- Owner-only admin (Firebase Authentication); customers only ever see the review page for their card link.
+- Firestore rules: businesses/cards are public-read and owner-write; batches and activity are owner-only; customers may only bump a card's scan counter by exactly 1.
+- No customer name or phone number is collected for reviews. Privacy Policy and Terms are live on the site, with a consent line on the review page.
+- All links are HTTPS; the site is served over HTTPS with security headers.
+
+## 🚀 Deployment
+
+Push to `main` → GitHub Actions → Firebase Hosting (`gettapnexa` project). No build step: plain HTML, CSS and JavaScript.
+
+> **One-time setup note:** publish `firestore.rules` from this repo in Firebase console → Firestore → Rules. That enables customer scan counting (the +1 counter line); until it is published, everything else works and scans simply are not counted.

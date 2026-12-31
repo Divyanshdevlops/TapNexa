@@ -45,6 +45,7 @@ const S = {
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const slugify = s => String(s||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+const safeUrl = u => { const t = String(u || '').trim(); if (!t) return ''; const withScheme = /^https:\/\//i.test(t) ? t : 'https://' + t.replace(/^http:\/\//i, ''); return /^https:\/\//i.test(withScheme) ? withScheme : ''; };
 const cardUrl = code => SITE_URL + '/?c=' + encodeURIComponent(code);
 const bizBySlug = slug => S.businesses.find(b => (b.slug || b.id) === slug);
 const nowIso = () => new Date().toISOString();
@@ -234,7 +235,7 @@ async function loadCustomer() {
       slug = S.custCard.businessSlug;
       // Scan count: works once the extra rules line is published; silent otherwise.
       db.collection('cards').doc(routeCode).update({
-        scans: firebase.firestore.FieldValue.increment(1),
+        scans: (Number(S.custCard.scans) || 0) + 1,
         lastScanAt: nowIso(),
       }).catch(() => {});
     }
@@ -268,10 +269,10 @@ const ICONS = {
 
 function socialsHtml(biz) {
   const items = [
-    ['instagram', biz && biz.instagramUrl, 'Instagram'],
+    ['instagram', biz && safeUrl(biz.instagramUrl), 'Instagram'],
     ['whatsapp', biz && biz.whatsappNumber ? 'https://wa.me/' + String(biz.whatsappNumber).replace(/[^0-9]/g, '') : '', 'WhatsApp'],
-    ['google', biz && biz.googleReviewUrl, 'Google reviews'],
-    ['web', biz && biz.websiteUrl, 'Website'],
+    ['google', biz && safeUrl(biz.googleReviewUrl), 'Google reviews'],
+    ['web', biz && safeUrl(biz.websiteUrl), 'Website'],
   ];
   return '<div class="socials">' + items.map(([icon, url, label]) =>
     url
@@ -325,8 +326,8 @@ function renderCustomer() {
   const stars = [1,2,3,4,5].map(n =>
     '<button class="star' + (n <= S.rating ? ' on' : '') + '" onclick="setRating(' + n + ')" aria-label="' + n + ' stars">★</button>'
   ).join('');
-  const chips = tags.map(t =>
-    '<button class="chip' + (S.tags.includes(t) ? ' on' : '') + '" onclick="toggleTag(\'' + esc(t).replace(/'/g, "\\'") + '\')">' + esc(t) + '</button>'
+  const chips = tags.map((t, i) =>
+    '<button class="chip' + (S.tags.includes(t) ? ' on' : '') + '" onclick="toggleTagIdx(' + i + ')">' + esc(t) + '</button>'
   ).join('');
   const ratingWords = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
   return topTileCustomer(biz) +
@@ -350,6 +351,10 @@ function setRating(n) {
   S.rating = n; vibrate(15 + n * 5);
   if (!S.reviewEdited) S.review = generateReview(S.custBiz, S.rating, S.tags);
   render();
+}
+function toggleTagIdx(i) {
+  const tags = S.custBiz && Array.isArray(S.custBiz.tags) && S.custBiz.tags.length ? S.custBiz.tags : DEFAULT_TAGS;
+  if (tags[i]) toggleTag(tags[i]);
 }
 function toggleTag(t) {
   S.tags = S.tags.includes(t) ? S.tags.filter(x => x !== t) : [...S.tags, t];
@@ -580,9 +585,9 @@ async function saveBusiness(e) {
     name, slug, city,
     googleMapsUrl: maps,
     googleReviewUrl: reviewUrl || (bizFormValues().googleReviewUrl || ''),
-    instagramUrl: $('biz-ig').value.trim(),
+    instagramUrl: safeUrl($('biz-ig').value),
     whatsappNumber: $('biz-wa').value.replace(/[^0-9]/g, ''),
-    websiteUrl: $('biz-web').value.trim(),
+    websiteUrl: safeUrl($('biz-web').value),
     tags: tags.length ? tags : DEFAULT_TAGS,
     updatedAt: nowIso(),
   };
