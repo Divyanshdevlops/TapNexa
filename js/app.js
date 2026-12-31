@@ -58,7 +58,7 @@ const S = {
   user: null,
   businesses: [], cards: [], batches: [], activity: [],
   adminTab: 'overview',       // overview | qr
-  addBizOpen: false, editingSlug: '',
+  addBizOpen: false, editingSlug: '', allCardsOpen: false,
   batchSize: 10,
   cardSearch: '', cardFilter: 'all',
   // customer
@@ -845,14 +845,21 @@ function filteredCards() {
     return hay.includes(S.cardSearch);
   });
 }
+function toggleAllCards() { S.allCardsOpen = !S.allCardsOpen; vibrate(V.tap); render(); }
 function renderAllCards() {
+  const open = S.allCardsOpen;
+  const live = S.cards.filter(c => cardStatus(c) === 'live').length;
+  const free = S.cards.filter(c => cardStatus(c) === 'free').length;
   const filters = [['all', 'All'], ['live', 'Live'], ['free', 'Free'], ['disabled', 'Disabled']].map(([v, l]) =>
     '<button class="chip' + (S.cardFilter === v ? ' on' : '') + '" onclick="S.cardFilter=\'' + v + '\';vibrate(V.tap);render()">' + l + '</button>').join('');
-  return '<div class="glass"><h2 class="section">All Cards</h2>' +
-    '<p class="section-sub">Classic black-and-white QRs. Assigned cards stay locked to their business.</p>' +
+  return '<div class="glass"><button class="expand-head' + (open ? ' open' : '') + '" onclick="toggleAllCards()" aria-expanded="' + open + '">' +
+    '<span><span class="section display" style="font-size:21px;font-weight:700">All Cards</span>' +
+    '<div class="small muted">' + S.cards.length + ' cards · ' + live + ' live · ' + free + ' free</div></span><span class="chev">▾</span></button>' +
+    '<div class="expand-body' + (open ? ' open' : '') + '">' +
+    '<p class="section-sub" style="margin-top:10px">Classic black-and-white QRs. Assigned cards stay locked to their business.</p>' +
     '<input class="field" placeholder="Search code, batch or business…" value="' + esc(S.cardSearch) + '" oninput="onCardSearch(this.value)" autocomplete="off" />' +
     '<div class="chips" style="justify-content:flex-start;margin:12px 0">' + filters + '</div>' +
-    '<div id="cards-list">' + cardsListHtml() + '</div></div>';
+    '<div id="cards-list">' + cardsListHtml() + '</div></div></div>';
 }
 function cardsListHtml() {
   const cards = filteredCards();
