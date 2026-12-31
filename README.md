@@ -18,7 +18,7 @@ A customer simply **taps the card** (or scans the QR code) at the counter, picks
 - **Overview** — live businesses, card & batch health, top businesses by scans, recent activity history
 - **Production touches** — toast with undo, skeleton loaders, empty states, clear form errors, debounced search, keyboard awareness, vibration haptics (Android), responsive phone / tablet / laptop, Privacy Policy + Terms with consent line
 
-Admin opens by press-and-hold or double-tap on the TapNexa logo, then email/password sign-in (owner only). Customers never see admin controls.
+Opening the root URL goes straight to owner admin sign-in. Customers reach the review page only through a card link (?c=CODE). Customers never see admin controls.
 
 ## 🛠️ Built With
 

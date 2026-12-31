@@ -282,7 +282,7 @@ function socialsHtml(biz) {
 
 const BRAND_SVG = '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x="2" y="6" width="24" height="16" rx="4" fill="url(#lg)" stroke="#fbbf24" stroke-width="1.5"/><path d="M18 10.5a4.5 4.5 0 0 1 0 7M20.8 8.2a8 8 0 0 1 0 11.6" stroke="#2a1404" stroke-width="1.8" stroke-linecap="round"/><defs><linearGradient id="lg" x1="0" y1="0" x2="28" y2="28"><stop stop-color="#fde68a"/><stop offset="1" stop-color="#b45309"/></linearGradient></defs></svg>';
 function brandHtml() {
-  return '<div class="brand" id="brand-gesture" title="TapNexa">' + BRAND_SVG + '<span class="brand-name">TapNexa</span></div>';
+  return '<div class="brand" title="TapNexa">' + BRAND_SVG + '<span class="brand-name">TapNexa</span></div>';
 }
 function topTileCustomer(biz) {
   return '<nav class="glass top-tile">' + brandHtml() + socialsHtml(biz) + '</nav>';
@@ -293,22 +293,6 @@ function footerLinks() {
 function skeleton() {
   return '<nav class="glass top-tile">' + brandHtml() + '</nav>' +
     '<div class="skel" style="height:190px"></div><div class="skel" style="height:120px"></div><div class="skel" style="height:90px"></div>';
-}
-
-/* Admin entry gesture: press-and-hold or double-tap the logo */
-function bindBrandGesture() {
-  const el = $('brand-gesture');
-  if (!el) return;
-  let timer = null, lastTap = 0;
-  const go = () => { vibrate(V.select); openAdmin(); };
-  el.addEventListener('pointerdown', () => { timer = setTimeout(go, 650); });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, () => clearTimeout(timer)));
-  el.addEventListener('dblclick', go);
-  el.addEventListener('click', () => {
-    const t = Date.now();
-    if (t - lastTap < 350) go();
-    lastTap = t;
-  });
 }
 
 async function openAdmin() {
@@ -1031,7 +1015,6 @@ function scanLoop(video) {
 function render() {
   document.body.dataset.screen = S.view === 'admin' ? 'admin' : 'review';
   $('app').innerHTML = S.view === 'admin' ? renderAdmin() : renderCustomer();
-  bindBrandGesture();
   if (S.view === 'admin' && S.user && !S.loading) {
     drawCardQrs();
     bindHoldButtons();
