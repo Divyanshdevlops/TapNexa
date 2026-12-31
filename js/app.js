@@ -1034,6 +1034,7 @@ function renderCustomerView() {
           class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-md transition">
           Copy Review &amp; Post on Google ↗
         </button>
+        <p class="text-[11px] text-center text-slate-400">By posting, you confirm this review reflects your genuine experience and agree to our <a href="terms.html" class="underline">Terms</a> and <a href="privacy.html" class="underline">Privacy Policy</a>. TapNexa does not collect your name or phone number.</p>
 
         <!-- Social Links -->
         ${(biz.instagramUrl || biz.whatsappNumber || biz.websiteUrl) ? `
@@ -1044,7 +1045,7 @@ function renderCustomerView() {
           </div>
         ` : ''}
       </div>
-      <p class="mt-4 text-[11px] text-slate-400">Powered by TapNexa</p>
+      <p class="mt-4 text-[11px] text-slate-400">Powered by TapNexa · <a href="privacy.html" class="underline">Privacy</a> · <a href="terms.html" class="underline">Terms</a></p>
     </div>
   `;
 }
